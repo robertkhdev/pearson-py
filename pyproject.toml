@@ -1,0 +1,158 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pearson-py"
+dynamic = ["version"]
+description = "Research beta of Pearson continuous distributions with a SciPy frozen-style API"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    {name = "Robert"},
+]
+keywords = ["statistics", "distributions", "pearson", "scipy", "probability"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+# Lower bounds are the oldest versions the suite is expected to run against;
+# routinely tested with numpy 2.1.x / scipy 1.15.x.
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.15.0",
+]
+
+[project.urls]
+Repository = "https://github.com/robertkhdev/pearson-py"
+Issues = "https://github.com/robertkhdev/pearson-py/issues"
+Documentation = "https://github.com/robertkhdev/pearson-py/tree/main/docs"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "hypothesis>=6.100",
+    "mpmath>=1.3",
+    "ruff>=0.14.14",
+    "mypy>=1.10",
+    "build>=1.2",
+    "setuptools>=77.0.3",
+    "wheel>=0.43",
+    "twine>=6.0",
+]
+examples = ["matplotlib>=3.8"]
+
+[tool.setuptools]
+# MANIFEST.in includes development evidence in the sdist; the wheel ships only
+# discovered runtime packages and explicitly declared package data.
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "pearson_py._version.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pearson_py", "pearson_py.*"]
+exclude = ["pearson_py.tests*", "pearson_py.docs*"]
+
+[tool.setuptools.package-data]
+pearson_py = ["py.typed"]
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = "-ra -q --strict-markers"
+pythonpath = ["."]
+testpaths = [
+    "pearson_py/tests",
+]
+python_files = [
+    "test_*.py",
+    "*_test.py",
+]
+python_classes = [
+    "Test*",
+]
+python_functions = [
+    "test_*",
+]
+markers = [
+    "core: Core deterministic tests for public pearson_py behavior",
+    "generated: Tests that generate or validate generated artifacts in temporary locations",
+    "numerical: Numerical integration, moment recovery, endpoint, and stability tests",
+    "property: Hypothesis/property-style invariant tests",
+    "protocol: SciPy distribution protocol and adapter compatibility tests",
+    "reference: Tests that compare against independent reference implementations",
+    "stochastic: Seeded statistical tests involving random sampling",
+    "slow: Slow numerical validation tests",
+]
+
+[tool.coverage.run]
+source = [
+    "pearson_py",
+]
+omit = [
+    "*/tests/*",
+]
+
+[tool.coverage.report]
+fail_under = 75
+skip_covered = true
+show_missing = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["docs/examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "RUF"]
+ignore = [
+    # Line length is enforced by the formatter where it can be; long
+    # docstring/comment lines in numerical derivations are acceptable.
+    "E501",
+    # Greek letters in docstrings/messages are intentional statistical
+    # notation for distribution parameters, not typos.
+    "RUF001",
+    "RUF002",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Numerical tests use diagnostic loops and array comparisons.
+"pearson_py/tests/*" = ["B007", "B905", "E722", "F841", "RUF059"]
+# The dev script inserts the repo root on sys.path before importing.
+"dev_scripts/*" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_configs = true
+check_untyped_defs = true
+disallow_untyped_defs = false
+warn_return_any = false
+# The type gate covers the shipped library; tests exercise dynamic frozen
+# scipy objects that are intentionally untyped.
+exclude = ["pearson_py/tests/", "dev_scripts/", "docs/"]
+
+[[tool.mypy.overrides]]
+module = [
+    "pearson_py.api",
+    "pearson_py.exceptions",
+    "pearson_py._version",
+    "pearson_py.core._classify",
+    "pearson_py.core._constraints",
+]
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["scipy.*", "mpmath.*"]
+ignore_missing_imports = true

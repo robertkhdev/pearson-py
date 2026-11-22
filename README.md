@@ -1,0 +1,84 @@
+# Pearson Distribution System (`pearson_py`)
+
+A beta research implementation of Pearson continuous distributions, with a
+consistent SciPy frozen-distribution interface.
+
+## Install from source
+
+From [robertkhdev/pearson-py](https://github.com/robertkhdev/pearson-py) or an extracted source distribution:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+```
+
+Requires Python >= 3.11, NumPy >= 1.26, and SciPy >= 1.15. CI targets Python
+3.11–3.13 with compatible minimum and current dependencies on Linux and macOS.
+The source repository is `robertkhdev/pearson-py`. A PyPI release has not been
+established; install this release from source.
+
+## Quick start
+
+```python
+import numpy as np
+from pearson_py import classify_type, from_moments
+
+# Inputs are positional: mean, variance, skewness, Pearson kurtosis (beta2).
+dist = from_moments(0.0, 1.0, 0.5, 4.0)
+print(classify_type(0.0, 1.0, 0.5, 4.0).name)
+q = np.array([0.05, 0.5, 0.95])
+print(dist.ppf(q))
+np.testing.assert_allclose(dist.cdf(dist.ppf(q)), q, atol=1e-9)
+print(dist.rvs(size=5, random_state=42))
+
+# SciPy-style statistics return EXCESS kurtosis. Moment input uses Pearson's.
+normal = from_moments(0.0, 1.0, 0.0, 3.0)
+assert normal.stats(moments="k") == 0.0
+assert normal.moment(4) == 3.0
+```
+
+## Scope and numerical limits
+
+- Implementations cover Types 0–XII. Moment classification reaches
+  0/I/II/III/IV/V/VI/VII/VIII/X; construct IX/XI/XII explicitly with `get_dist`.
+- Public distributions provide `pdf`, `logpdf`, `cdf`, `sf`, `ppf`, `isf`,
+  `rvs`, `stats`, `moment`, `support`, and related frozen-style methods.
+- Moment inputs must be finite, variance positive, and the moment combination
+  feasible. Some feasible extreme shapes exceed float64 precision.
+- Type IV uses normalized quadrature and checked inversion. Its CDF, quantiles,
+  and sampling can cost much more than standard SciPy families. See the
+  reproducible [benchmark](docs/examples/benchmark_type4_iv.py).
+- Bounded beta endpoint quantiles may exceed float64 support resolution and
+  emit explicit precision warnings. Near-divergent high moments require
+  independent convergence evidence.
+- `fit(..., method="MM")` uses ordinary method of moments. MLE raises
+  `UnsupportedTypeError`; `LMOM` currently uses the same MM fallback.
+
+This beta is intended for research with validation appropriate to the application.
+The [numerical validation guide](docs/NUMERICAL_VALIDATION.md) gives the accuracy
+targets, reference formulas, and known limits for extreme parameters.
+
+## Documentation and development
+
+Start with the [user guide](docs/USER_GUIDE.md),
+[API reference](docs/API_REFERENCE.md), or
+[executable notebook](docs/examples/quickstart_guide.ipynb).
+See [migration notes](MIGRATION.md) for the corrected kurtosis contract,
+[contributor instructions](CONTRIBUTING.md), and [changelog](CHANGELOG.md).
+
+```bash
+python -m pip install -e ".[dev,examples]" "numpy==2.1.3" "ruff==0.14.14"
+python -m pytest --cov=pearson_py --cov-report=term --cov-fail-under=75
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy pearson_py
+python -m pearson_py.tests.public_reference_validation --check
+python dev_scripts/source_inventory.py
+python dev_scripts/check_documentation.py
+```
+
+## License
+
+Project code is offered under the [MIT license](LICENSE). See the
+[third-party notices](THIRD_PARTY_NOTICES.md) for dependencies and references.
