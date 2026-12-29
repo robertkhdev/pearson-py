@@ -156,8 +156,6 @@ def test_fit_rejects_too_few_observations() -> None:
 
 
 def test_fit_rejects_constant_data_via_variance_domain() -> None:
-    # scipy.stats.skew warns about catastrophic cancellation on constant data
-    # before the sample variance reaches the domain check.
-    with pytest.warns(RuntimeWarning):
+    with np.errstate(all="raise"):
         with pytest.raises(MomentDomainError, match="Variance must be positive"):
             fit(np.full(50, 3.25))

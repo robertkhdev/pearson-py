@@ -68,3 +68,62 @@ def test_wheel_rejects_unlisted_modules(tmp_path):
         archive.writestr("unused.py", "")
     with pytest.raises(ValueError, match="unapproved wheel member"):
         audit(path, tmp_path)
+
+
+def test_duplicate_wheel_member_is_rejected(tmp_path):
+    import zipfile
+
+    from dev_scripts.audit_public_artifacts import audit
+
+    write_policy(tmp_path, [snapshot.POLICY_NAME, "MANIFEST.in"])
+    path = tmp_path / "example.whl"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("pearson_py-1.dist-info/METADATA", "first")
+        with pytest.warns(UserWarning, match="Duplicate"):
+            archive.writestr("pearson_py-1.dist-info/METADATA", "second")
+    with pytest.raises(ValueError, match="duplicate wheel"):
+        audit(path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "member,reason",
+    [("example/PKG-INFO", "duplicate sdist"), ("other/PKG-INFO", "invalid source archive root")],
+)
+def test_ambiguous_source_archive_is_rejected(tmp_path, member, reason):
+    import tarfile
+
+    from dev_scripts.audit_public_artifacts import audit
+
+    write_policy(tmp_path, [snapshot.POLICY_NAME, "MANIFEST.in"])
+    path = tmp_path / "example.tar.gz"
+    with tarfile.open(path, "w:gz") as archive:
+        for name in ("example/PKG-INFO", member):
+            archive.addfile(tarfile.TarInfo(name))
+    with pytest.raises(ValueError, match=reason):
+        audit(path, tmp_path)
+
+
+def test_study_requires_separate_matching_installation(tmp_path):
+    from dev_scripts.reproduce_study import check_runtime
+
+    root = tmp_path / "source"
+    source = root / "pearson_py"
+    installed = tmp_path / "install" / "pearson_py"
+    for directory in (source, installed):
+        directory.mkdir(parents=True)
+        (directory / "__init__.py").write_text("same")
+        (directory / "py.typed").touch()
+    write_policy(root, ["pearson_py/__init__.py", "pearson_py/py.typed"])
+    with pytest.raises(ValueError, match="non-editable"):
+        check_runtime(root, source)
+    assert set(check_runtime(root, installed)) == {"__init__.py", "py.typed"}
+    (installed / "py.typed").unlink()
+    with pytest.raises(ValueError, match="Missing"):
+        check_runtime(root, installed)
+    (installed / "py.typed").touch()
+    (installed / "__init__.py").write_text("changed")
+    with pytest.raises(ValueError, match="differs from source"):
+        check_runtime(root, installed)
+    (installed / "extra.py").touch()
+    with pytest.raises(ValueError, match="module inventory"):
+        check_runtime(root, installed)

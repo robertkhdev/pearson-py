@@ -36,6 +36,14 @@ artifacts to temporary directories and must not silently import another checkout
 
 ## Artifact and documentation checks
 
+For a new numerical snapshot, keep each full report and follow the
+[table generation procedure](docs/NUMERICAL_VALIDATION.md#regenerating-the-tables).
+Use a new dated filename and update the documentation links. Check the
+project title, author, version, license and repository in [CITATION.cff](CITATION.cff)
+against the package metadata. Validate the YAML against the
+[Citation File Format 1.2.0 schema](https://raw.githubusercontent.com/citation-file-format/citation-file-format/1.2.0/schema.json).
+Add a release date or archival identifier only when it has been assigned.
+
 `dev_scripts/smoke_installed.py` is run from outside the tree after installing
 the built wheel. `dev_scripts/check_documentation.py` executes maintained Python
 fences and notebook code cells; plotting uses a noninteractive backend. A

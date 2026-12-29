@@ -244,10 +244,9 @@ def test_coefficient_converters_return_independent_dicts():
 def test_bounds_confirm_but_cannot_change_the_support():
     moments = (0.5, 0.05, 0.2, 2.2)
     lower, upper = (float(v) for v in from_moments(*moments).support())
-    # Agreement within tolerance is accepted (Type I may adopt the supplied
-    # endpoints); the support never moves further than that tolerance.
+    # Verification must leave even the last bit of the support unchanged.
     confirmed = from_moments(*moments, bounds=(lower + 1e-7, upper))
-    assert confirmed.support() == pytest.approx((lower, upper), abs=1e-6)
+    assert confirmed.support() == (lower, upper)
     assert confirmed.stats(moments="mv") == pytest.approx(moments[:2], rel=1e-6)
     for wrong in [(0.0, 1.0), (lower, upper + 0.01), (lower, np.inf)]:
         with pytest.raises(MomentDomainError, match="inconsistent with the support"):

@@ -11,6 +11,7 @@ from ..core._factory import PearsonType
 from ._base import BasePearsonSpec
 from ._beta_numerics import (
     map_standardized_beta_quantile_to_support,
+    physical_beta_density,
     physical_beta_isf,
     physical_beta_probability,
     stable_beta_ppf_standardized,
@@ -24,6 +25,7 @@ class Type2SymmetricBetaSpec(BasePearsonSpec):
     """Specification for Pearson Type II (Symmetric Beta) distribution."""
 
     kind: ClassVar[PearsonType] = PearsonType.II
+    scipy_scale_param: ClassVar[str] = "a"
     parameters: ClassVar[tuple[dict[str, Any], ...]] = (
         {"name": "m", "constraint": "positive", "finite": True, "default": 1.0},
         {"name": "a", "constraint": "positive", "finite": True, "default": 1.0},
@@ -49,18 +51,17 @@ class Type2SymmetricBetaSpec(BasePearsonSpec):
 
     def pdf(self, x: float) -> float:
         """Probability density function."""
-        if abs(x) >= self.a:
-            return 0.0
-
-        z = (x + self.a) / (2 * self.a)
-        shape = self.m + 1.0
-        return float(stats.beta.pdf(z, shape, shape) / (2 * self.a))
+        return float(
+            physical_beta_density(
+                self.m + 1, self.m + 1, x, -self.a, 2 * self.a, self.a, logarithmic=False
+            )
+        )
 
     def pdf_vec(self, x):
         """Vectorized probability density function."""
-        z = (x + self.a) / (2 * self.a)
-        shape = self.m + 1.0
-        return stats.beta.pdf(z, shape, shape) / (2 * self.a)
+        return physical_beta_density(
+            self.m + 1, self.m + 1, x, -self.a, 2 * self.a, self.a, logarithmic=False
+        )
 
     def cdf(self, x: float) -> float:
         """Evaluate the physical cumulative probability stably."""
@@ -107,17 +108,17 @@ class Type2SymmetricBetaSpec(BasePearsonSpec):
 
     def logpdf(self, x: float) -> float:
         """Log probability density function."""
-        if abs(x) >= self.a:
-            return float("-inf")
-        z = (x + self.a) / (2 * self.a)
-        shape = self.m + 1.0
-        return float(stats.beta.logpdf(z, shape, shape) - np.log(2 * self.a))
+        return float(
+            physical_beta_density(
+                self.m + 1, self.m + 1, x, -self.a, 2 * self.a, self.a, logarithmic=True
+            )
+        )
 
     def logpdf_vec(self, x):
         """Vectorized log probability density function."""
-        z = (x + self.a) / (2 * self.a)
-        shape = self.m + 1.0
-        return stats.beta.logpdf(z, shape, shape) - np.log(2 * self.a)
+        return physical_beta_density(
+            self.m + 1, self.m + 1, x, -self.a, 2 * self.a, self.a, logarithmic=True
+        )
 
     def sf(self, x: float) -> float:
         """Evaluate the physical survival probability stably."""
@@ -181,7 +182,7 @@ class Type2SymmetricBetaSpec(BasePearsonSpec):
 
     def var(self) -> float:
         """Variance of the distribution."""
-        return self.a**2 / (2 * self.m + 3)
+        return self.a * (self.a / (2 * self.m + 3))
 
     def skew(self) -> float:
         """Skewness of the distribution."""
@@ -224,6 +225,6 @@ class Type2SymmetricBetaSpec(BasePearsonSpec):
             raise ValueError("Type II requires 1.8 < kurtosis < 3")
 
         # From variance: a = sqrt(var * (2*m + 3))
-        a = np.sqrt(var * (2 * m + 3))
+        a = np.sqrt(var) * np.sqrt(2 * m + 3)
 
         return cls(m=m, a=a)

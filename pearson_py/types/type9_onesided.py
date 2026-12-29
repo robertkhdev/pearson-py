@@ -6,12 +6,12 @@ from typing import Any, ClassVar
 
 import numpy as np
 from scipy import stats
-from scipy.stats import beta as _log_reference
 
 from ..core._factory import PearsonType
 from ._base import BasePearsonSpec
 from ._beta_numerics import (
     map_standardized_beta_quantile_to_support,
+    physical_beta_density,
     physical_beta_isf,
     physical_beta_probability,
     stable_beta_ppf_standardized,
@@ -83,34 +83,17 @@ class Type9Spec(BasePearsonSpec):
 
     def pdf(self, x: float) -> float:
         """Probability density function."""
-        # Type IX is equivalent to Beta(1, m) scaled by 'a' and shifted by 'loc-a'
-        # Or equivalently, X = loc - a*Y where Y ~ Beta(m, 1)
-        # Support is (loc-a, loc]
-
-        if x < self.loc - self.a or x > self.loc:
-            return 0.0
-
-        # Using the form derived from Beta(1, m):
-        # f(x) = (m/a) * ((loc - x)/a)^(m-1)
-
-        term = (self.loc - x) / self.a
-
-        if term <= 0:  # Should be caught by bounds check, but for safety
-            if self.m < 1:
-                return float("inf")
-            return 0.0
-
-        try:
-            return float((self.m / self.a) * term ** (self.m - 1))
-        except ZeroDivisionError:
-            if self.m < 1:
-                return float("inf")
-            raise
+        return float(
+            physical_beta_density(
+                1, self.m, x, self.loc - self.a, self.a, self.loc, logarithmic=False
+            )
+        )
 
     def pdf_vec(self, x: np.ndarray) -> np.ndarray:
         """Vectorized probability density function."""
-        # Use scipy.stats.beta(1, m, loc=loc-a, scale=a)
-        return stats.beta.pdf(x, 1, self.m, loc=self.loc - self.a, scale=self.a)
+        return physical_beta_density(
+            1, self.m, x, self.loc - self.a, self.a, self.loc, logarithmic=False
+        )
 
     def cdf(self, x: float) -> float:
         """Evaluate the physical cumulative probability stably."""
@@ -186,7 +169,11 @@ class Type9Spec(BasePearsonSpec):
 
     def logpdf(self, x):
         """Evaluate logpdf directly in log space."""
-        return float(_log_reference.logpdf(x, 1, self.m, loc=self.loc - self.a, scale=self.a))
+        return float(
+            physical_beta_density(
+                1, self.m, x, self.loc - self.a, self.a, self.loc, logarithmic=True
+            )
+        )
 
     def logcdf(self, x):
         return physical_beta_probability(

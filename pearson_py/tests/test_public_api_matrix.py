@@ -103,9 +103,9 @@ def test_fit_public_methods_and_errors() -> None:
     data = np.array([-1.0, -0.25, 0.0, 0.5, 1.25, 2.0, 2.5])
 
     mm = api.fit(data, method="MM")
-    lmom = api.fit(data, method="LMOM")
     assert np.isfinite(mm.mean())
-    assert np.isfinite(lmom.mean())
+    with pytest.raises(UnsupportedTypeError, match="LMOM"):
+        api.fit(data, method="LMOM")
 
     with pytest.raises(UnsupportedTypeError):
         api.fit(data, method="MLE")

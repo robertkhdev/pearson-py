@@ -31,6 +31,7 @@ class Type10Spec(BasePearsonSpec):
 
     kind: ClassVar[PearsonType] = PearsonType.X
     scipy_shapes: ClassVar[tuple[str, ...]] = ("theta",)
+    scipy_scale_param: ClassVar[str] = "theta"
     parameters: ClassVar[tuple[dict[str, Any], ...]] = (
         {"name": "theta", "constraint": "positive", "finite": True, "default": 1.0},
         {"name": "loc", "constraint": None, "finite": True, "default": 0.0},
@@ -112,11 +113,17 @@ class Type10Spec(BasePearsonSpec):
 
     def logcdf(self, x):
         """Evaluate logcdf directly in log space."""
-        return float(_log_reference.logcdf(x, loc=self.loc, scale=self.theta))
+        return float(self.logcdf_vec(x))
+
+    def logcdf_vec(self, x):
+        return _log_reference.logcdf(x, loc=self.loc, scale=self.theta)
 
     def logsf(self, x):
         """Evaluate logsf directly in log space."""
-        return float(_log_reference.logsf(x, loc=self.loc, scale=self.theta))
+        return float(self.logsf_vec(x))
+
+    def logsf_vec(self, x):
+        return _log_reference.logsf(x, loc=self.loc, scale=self.theta)
 
     def mean(self) -> float:
         """Mean of the distribution."""

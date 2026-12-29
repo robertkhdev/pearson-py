@@ -13,7 +13,6 @@ from scipy.stats import beta as scipy_beta
 
 from pearson_py.types._beta_numerics import (
     BetaQuantilePrecisionWarning,
-    beta_ppf_warning_threshold,
     stable_beta_sf_standardized,
 )
 from pearson_py.types.type1_beta import Type1BetaSpec
@@ -124,7 +123,7 @@ def test_beta_endpoint_quantiles_are_best_representable_or_warn(
     assert lower <= x <= upper
     assert returned_error <= best_error + 1.0e-14
 
-    should_warn = best_error > beta_ppf_warning_threshold(q)
+    should_warn = best_error > min(1e-10, 1e-6 * min(q, 1 - q))
     if should_warn:
         assert precision_warnings, (case.name, q, best_error)
         assert "float64_resolution=" in str(precision_warnings[-1].message)

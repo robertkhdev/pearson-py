@@ -32,6 +32,8 @@ np.testing.assert_allclose(dist.stats(moments="mvsk"), [0, 1, 0, 0])
 | Family identity | `kind.name` |
 | Reproducible draws | `rvs(size=..., random_state=42)` |
 
-MM is the implemented estimator; LMOM is its fallback, and MLE is unavailable.
+Use `fit_with_diagnostics(data)` to inspect the MM fit and its support.
+For a normal MLE use `fit(data, "MLE", family=PearsonType.NORMAL)`.
+See [estimator options](ESTIMATION.md) for L-moments and fixed supports.
 Read [the user guide](USER_GUIDE.md) for numerical limits and
 [the API reference](API_REFERENCE.md) for family parameter names.

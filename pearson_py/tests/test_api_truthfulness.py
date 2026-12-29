@@ -66,23 +66,21 @@ def test_fit_docstring_states_mle_and_lmom_limits() -> None:
     assert "MLE" in doc
     assert "UnsupportedTypeError" in doc
     assert "LMOM" in doc
-    assert "method-of-moments fallback" in doc
+    assert "fallback" not in doc
 
 
-def test_mle_remains_explicitly_unsupported() -> None:
+def test_mle_requires_an_explicit_family() -> None:
     data = np.array([-1.0, 0.0, 0.5, 1.0, 2.0])
 
-    with pytest.raises(UnsupportedTypeError, match="MLE fitting not yet implemented"):
+    with pytest.raises(UnsupportedTypeError, match="MLE requires an explicit"):
         api.fit(data, method="MLE")
 
 
-def test_lmom_is_currently_method_of_moments_fallback() -> None:
+def test_lmom_requires_a_family_even_when_an_ordinary_moment_fit_exists() -> None:
     data = np.array([-1.0, -0.5, 0.0, 0.5, 1.5, 2.0])
-
-    mm = api.fit(data, method="MM")
-    lmom = api.fit(data, method="LMOM")
-
-    assert lmom.stats(moments="mvsk") == pytest.approx(mm.stats(moments="mvsk"))
+    assert np.isfinite(api.fit(data, method="MM").mean())
+    with pytest.raises(UnsupportedTypeError, match="LMOM"):
+        api.fit(data, method="LMOM")
 
 
 @pytest.mark.parametrize(

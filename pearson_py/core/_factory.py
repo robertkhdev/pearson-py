@@ -4,15 +4,20 @@ Core factory module for creating Pearson distributions.
 
 import inspect
 import math
-import warnings
+from collections.abc import Callable
 from enum import Enum
-from typing import Any, TypeAlias
+from functools import lru_cache
+from typing import Any, Literal, Protocol, TypeAlias, overload, runtime_checkable
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
-# Public distributions expose the frozen rv_continuous protocol.
-ContinuousDistribution: TypeAlias = Any
+from ..exceptions import PrecisionError
+from ._endpoint import EndpointQuantile, FrozenBetaQuantiles
+from ._raw_moments import FrozenMoments
+
+_SPEC_CACHE_SIZE = 128
 SpecParams: TypeAlias = dict[str, Any]
 
 
@@ -22,7 +27,12 @@ class _SpecDelegatingFrozenDistribution:
     def __init__(self, dist: Any, spec: Any):
         self._dist = dist
         self._spec = spec
-        self.kind = getattr(dist, "kind", getattr(spec, "kind", None))
+        self.kind = spec.kind
+        if self.kind in _BETA_TYPES:
+            self.ppf_extended = dist.ppf_extended
+            self.isf_extended = dist.isf_extended
+            self.cdf_extended = dist.cdf_extended
+            self.sf_extended = dist.sf_extended
 
     def __getattr__(self, item: str) -> Any:
         # copy/pickle probe attributes on an instance whose __dict__ is not
@@ -31,11 +41,14 @@ class _SpecDelegatingFrozenDistribution:
             raise AttributeError(item)
         return getattr(self._dist, item)
 
-    def _vectorize_scalar_method(self, name: str, vector_name: str | None = None):
+    def _vectorize_scalar_method(self, name: str):
+        if self.kind in _BETA_TYPES:
+            # Keep every bounded operation on the same physical endpoints.
+            return getattr(self._dist, name)
         scalar = getattr(self._spec, name, None)
-        vector = getattr(self._spec, vector_name, None) if vector_name else None
+        vector = getattr(self._spec, f"{name}_vec", None)
 
-        if scalar is None:
+        if not callable(scalar):
             if name == "logpdf":
                 return lambda value: np.log(self.pdf(value))
             if name == "sf":
@@ -44,39 +57,51 @@ class _SpecDelegatingFrozenDistribution:
                 return lambda value: self.ppf(1.0 - np.asarray(value, dtype=float))
             raise AttributeError(name)
 
+        scalar_method: Callable[[float], Any] = scalar
+
         def method(value):
             arr = np.asarray(value, dtype=float)
             if arr.shape == ():
-                return scalar(float(arr))
+                return scalar_method(float(arr))
             if vector is not None:
                 return vector(arr)
-            return np.vectorize(lambda item: scalar(float(item)), otypes=[float])(arr)
+            return np.vectorize(lambda item: scalar_method(float(item)), otypes=[float])(arr)
 
         return method
 
     def pdf(self, x):
-        return self._vectorize_scalar_method("pdf", "pdf_vec")(x)
+        return self._vectorize_scalar_method("pdf")(x)
 
     def cdf(self, x):
-        return self._vectorize_scalar_method("cdf", "cdf_vec")(x)
+        return self._vectorize_scalar_method("cdf")(x)
 
     def ppf(self, q):
-        return self._vectorize_scalar_method("ppf", "ppf_vec")(q)
+        return self._vectorize_scalar_method("ppf")(q)
 
     def logpdf(self, x):
-        return self._vectorize_scalar_method("logpdf", "logpdf_vec")(x)
+        return self._vectorize_scalar_method("logpdf")(x)
 
     def sf(self, x):
-        return self._vectorize_scalar_method("sf", "sf_vec")(x)
+        return self._vectorize_scalar_method("sf")(x)
 
     def isf(self, q):
-        return self._vectorize_scalar_method("isf", "isf_vec")(q)
+        return self._vectorize_scalar_method("isf")(q)
 
     def logcdf(self, x):
         return self._vectorize_scalar_method("logcdf")(x)
 
     def logsf(self, x):
         return self._vectorize_scalar_method("logsf")(x)
+
+    def median(self):
+        return self.ppf(0.5)
+
+    def interval(self, confidence):
+        confidence = np.asarray(confidence, dtype=float)
+        if np.any((confidence < 0) | (confidence > 1)):
+            raise ValueError("confidence must be between zero and one")
+        tail = (1 - confidence) / 2
+        return self.ppf(tail), self.isf(tail)
 
     def mean(self):
         return self._spec.mean()
@@ -90,44 +115,34 @@ class _SpecDelegatingFrozenDistribution:
     def entropy(self):
         return self._spec.entropy()
 
+    @property
+    def random_state(self):
+        return self._dist.random_state
+
+    @random_state.setter
+    def random_state(self, seed):
+        self._dist.random_state = seed
+
     def rvs(self, size=None, random_state=None):
+        if random_state is None:
+            random_state = self.random_state
+        if self.kind in _BETA_TYPES:
+            return self._dist.rvs(size=size, random_state=random_state)
         return self._spec.rvs(size=size, random_state=random_state)
 
-    def moment(self, order):
-        if not np.isscalar(order):
-            raise ValueError("Moment order must be a nonnegative integer")
-        scalar_order: Any = order
-        if not np.isfinite(scalar_order) or int(scalar_order) != scalar_order or scalar_order < 0:
-            raise ValueError("Moment order must be a nonnegative integer")
-        order = int(scalar_order)
-        if hasattr(self._spec, "moment"):
-            return self._spec.moment(order)
-        if order == 0:
-            return 1.0
-        mean = np.longdouble(self.mean())
-        if order == 1:
-            return float(mean)
-        if order <= 4:
-            variance = np.longdouble(self.var())
-            central = [np.longdouble(1), np.longdouble(0), variance]
-            if order >= 3:
-                central.append(np.longdouble(self._spec.skew()) * np.sqrt(variance) * variance)
-            if order == 4:
-                central.append(np.longdouble(self._spec.kurt()) * variance * variance)
-            # A centered divergent even moment does not require undefined
-            # lower odd moments; skip terms whose coefficient is exactly zero.
-            terms = [
-                math.comb(order, k) * mean ** (order - k) * central[k]
-                for k in range(order + 1)
-                if central[k] != 0 and not (mean == 0 and k < order)
-            ]
-            return float(sum(terms))
-        return self._dist.moment(order)
+    def moment(self, order, *, strict=False):
+        return self._dist.moment(order, strict=strict)
+
+    def moment_exists(self, order, *, strict=False):
+        return self._dist.moment_exists(order, strict=strict)
+
+    def moment_existence_limit(self, *, strict=False):
+        return self._dist.moment_existence_limit(strict=strict)
 
     def support(self):
         return self._spec._get_support()
 
-    def stats(self, *, moments: str = "mv"):
+    def stats(self, moments: str = "mv"):
         functions = {
             "m": self._spec.mean,
             "v": self._spec.var,
@@ -157,7 +172,7 @@ def _iter_param_names(spec_cls: Any) -> tuple[str, ...]:
 
 
 def _zip_param_names(names: tuple[str, ...], values: tuple[Any, ...]) -> SpecParams:
-    return {name: value for name, value in zip(names, values, strict=False)}
+    return {name: value for name, value in zip(names, values, strict=True)}
 
 
 class PearsonType(Enum):
@@ -178,13 +193,109 @@ class PearsonType(Enum):
     XII = 12
 
 
-def _rebuild_generator(spec_cls: Any) -> Any:
+_Value: TypeAlias = float | np.floating[Any] | NDArray[np.float64]
+_RandomStream: TypeAlias = np.random.Generator | np.random.RandomState
+
+
+@runtime_checkable
+class FrozenPearson(Protocol):
+    """Common public interface of a Pearson law with fixed parameters.
+
+    Array-valued parameters can produce arrays even at a scalar argument.
+    The statistical summary follows SciPy's excess kurtosis convention.
+    """
+
+    @property
+    def kind(self) -> PearsonType: ...
+
+    @property
+    def random_state(self) -> _RandomStream: ...
+    @random_state.setter
+    def random_state(self, seed: int | _RandomStream | None) -> None: ...
+
+    def pdf(self, x: ArrayLike, /) -> _Value: ...
+    def logpdf(self, x: ArrayLike, /) -> _Value: ...
+    def cdf(self, x: ArrayLike, /) -> _Value: ...
+    def logcdf(self, x: ArrayLike, /) -> _Value: ...
+    def sf(self, x: ArrayLike, /) -> _Value: ...
+    def logsf(self, x: ArrayLike, /) -> _Value: ...
+    def ppf(self, q: ArrayLike, /) -> _Value: ...
+    def isf(self, q: ArrayLike, /) -> _Value: ...
+    def support(self) -> tuple[_Value, _Value]: ...
+    def mean(self) -> _Value: ...
+    def median(self) -> _Value: ...
+    def var(self) -> _Value: ...
+    def std(self) -> _Value: ...
+    def entropy(self) -> _Value: ...
+    def moment(self, order: int, /, *, strict: bool = False) -> _Value: ...
+    def moment_exists(self, order: int, /, *, strict: bool = False) -> bool | NDArray[np.bool_]: ...
+    def moment_existence_limit(self, *, strict: bool = False) -> _Value: ...
+    def interval(self, confidence: ArrayLike) -> tuple[_Value, _Value]: ...
+
+    @overload
+    def stats(self, moments: Literal["m", "v", "s", "k"]) -> _Value: ...
+    @overload
+    def stats(self, moments: Literal["mv"] = "mv") -> tuple[_Value, _Value]: ...
+    @overload
+    def stats(self, moments: Literal["mvsk"]) -> tuple[_Value, _Value, _Value, _Value]: ...
+    @overload
+    def stats(self, moments: str) -> _Value | tuple[_Value, ...]: ...
+
+    def rvs(
+        self,
+        size: int | tuple[int, ...] | None = None,
+        random_state: int | _RandomStream | None = None,
+    ) -> _Value: ...
+
+
+@runtime_checkable
+class BoundedPearson(FrozenPearson, Protocol):
+    """Frozen Pearson laws with endpoint-relative quantiles on finite supports."""
+
+    def ppf_extended(self, q: ArrayLike, /) -> EndpointQuantile: ...
+    def isf_extended(self, q: ArrayLike, /) -> EndpointQuantile: ...
+    def cdf_extended(self, x: EndpointQuantile, /) -> _Value: ...
+    def sf_extended(self, x: EndpointQuantile, /) -> _Value: ...
+
+
+_BETA_TYPES = frozenset(
+    {PearsonType.I, PearsonType.II, PearsonType.VIII, PearsonType.IX, PearsonType.XII}
+)
+
+
+def _beta_center(kind, loc):
+    # The endpoints alone cannot recover the original center after rounding.
+    return loc if kind in (PearsonType.II, PearsonType.VIII, PearsonType.XII) else math.nan
+
+
+def _beta_geometry(kind, shapes, loc, scale):
+    """Normalized beta shapes and separately rounded physical support endpoints."""
+    loc, scale = np.asarray(loc, dtype=float), np.asarray(scale, dtype=float)
+    params = tuple(np.asarray(v, dtype=float) for v in shapes)
+    if kind == PearsonType.I:
+        return params[0], params[1], loc, scale, loc + scale
+    if kind == PearsonType.IX:
+        return 1.0, params[0], loc - scale, scale, loc
+    if kind == PearsonType.II:
+        scale = scale * params[1]
+        a = b = params[0] + 1.0
+    elif kind == PearsonType.VIII:
+        a = b = params[0]
+    else:
+        a, b = params
+    return a, b, loc - scale, 2 * scale, loc + scale
+
+
+def _rebuild_generator(spec_cls: Any, random_state: _RandomStream | None = None) -> Any:
     """Recreate the unfrozen generator for ``spec_cls`` (pickle/copy support)."""
-    return _PearsonRvContinuous(spec_cls).rv
+    generator = build_generator(spec_cls)
+    if random_state is not None:
+        generator.random_state = random_state
+    return generator
 
 
-def _validate_class_params(spec_cls: Any, params: SpecParams) -> None:
-    """Reject unknown or out-of-domain explicit parameters before SciPy sees them."""
+def _validate_param_names(spec_cls: Any, params: SpecParams) -> None:
+    """Reject unknown parameter names before applying aliases."""
     known = _iter_param_names(spec_cls)
     unknown = sorted(set(params) - set(known) - {"loc", "scale"})
     if unknown:
@@ -193,538 +304,387 @@ def _validate_class_params(spec_cls: Any, params: SpecParams) -> None:
             f"Unexpected parameter(s) {', '.join(map(repr, unknown))} for Pearson type "
             f"{kind}; valid parameters are {', '.join(map(repr, known))}"
         )
-    for name, value in params.items():
-        for item in np.asarray(value).flat:
-            spec_cls._validate_param_values({name: item})
+
+
+def _real_parameter(name: str, value: Any) -> np.ndarray:
+    array = np.asarray(value)
+    if array.dtype.kind not in "iuf":
+        raise ValueError(f"Parameter {name!r} must contain real numbers")
+    return array
 
 
 def _validate_affine_params(dist_params: SpecParams) -> None:
     """Frozen SciPy objects turn a bad loc/scale into NaN results; raise instead."""
-    loc = dist_params.get("loc", 0.0)
-    scale = dist_params.get("scale", 1.0)
+    loc = _real_parameter("loc", dist_params.get("loc", 0.0))
+    scale = _real_parameter("scale", dist_params.get("scale", 1.0))
     if not np.all(np.isfinite(loc)):
         raise ValueError(f"Parameter 'loc' must be finite, got {loc!r}")
-    if not (np.all(np.isfinite(scale)) and np.all(np.asarray(scale) > 0)):
-        raise ValueError(f"Parameter 'scale' must be positive and finite, got {scale!r}")
+    if not (np.all(np.isfinite(scale)) and np.all(scale > 0)):
+        raise ValueError(f"Parameter 'scale' must be finite and positive, got {scale!r}")
 
 
-def build_distribution(spec_instance_or_class, **params: Any) -> ContinuousDistribution:
-    """Build one frozen-style public protocol on every supported SciPy version.
+def _map_parameters(spec_cls: Any, supplied: SpecParams) -> SpecParams:
+    """Resolve the public affine aliases before filling family defaults.
 
-    A bare class returns an unfrozen generator. Explicit parameters or a spec
-    instance return a frozen distribution. New-style ContinuousDistribution
-    conversion is deliberately separate from this public interface.
+    Type II and X keep their widths in the generator's positional shapes.
+    All other family widths map to the generator's outer scale.
     """
-    # Resolve spec class + parameter dict
-    is_instance = not inspect.isclass(spec_instance_or_class)
-    spec_params: SpecParams
-
-    if not is_instance:
-        spec_cls = spec_instance_or_class
-        spec_params = dict(params)
-        _validate_class_params(spec_cls, spec_params)
-    else:
-        spec = spec_instance_or_class
-        spec_cls = spec.__class__
-        spec_params = {}
-        for pdef in _iter_param_defs(spec_cls):
-            name = pdef.get("name")
-            if isinstance(name, str) and hasattr(spec, name):
-                spec_params[name] = getattr(spec, name)
-
-    # Fill defaults for any missing parameters
-    for pdef in _iter_param_defs(spec_cls):
-        name = pdef.get("name")
-        if not isinstance(name, str):
+    values = supplied.copy()
+    _validate_param_names(spec_cls, values)
+    aliases = {
+        "loc": getattr(spec_cls, "scipy_loc_param", "loc"),
+        "scale": getattr(spec_cls, "scipy_scale_param", "scale"),
+    }
+    for generic, family in aliases.items():
+        if generic == family or generic not in values:
             continue
-        if name not in spec_params and "default" in pdef:
-            spec_params[name] = pdef["default"]
+        if family in values:
+            # Retain the specific domain error for an invalid affine input.
+            _validate_affine_params(values)
+            raise ValueError(
+                f"Type {spec_cls.kind.name} received both {family!r} and {generic!r}. "
+                f"Supply only one name for {generic}."
+            )
+        values[family] = values.pop(generic)
+    for definition in _iter_param_defs(spec_cls):
+        if "default" in definition:
+            values.setdefault(definition["name"], definition["default"])
 
-    dist_params = _PearsonRvContinuous.map_params_for_dist(spec_cls, spec_params)
-    rv = _PearsonRvContinuous(spec_cls)
-    if not is_instance and not params:
-        return rv.rv
-    _validate_affine_params(dist_params)
-    dist = rv.rv(**dist_params)
-    if is_instance:
-        if isinstance(dist, _SpecDelegatingFrozenDistribution):
-            dist._spec = spec
-        else:
-            dist = _attach_spec_instance_methods(dist, spec)
-    dist.kind = getattr(spec_cls, "kind", None)
-    return dist
+    shapes = getattr(spec_cls, "scipy_shapes", _iter_param_names(spec_cls))
+    for generic, family in aliases.items():
+        if generic != family and family not in shapes:
+            values[generic] = values.pop(family)
+    return values
 
 
-class _PearsonRvContinuous:
-    """`rv_continuous` adapter for a Pearson spec class (SciPy 1.15 compatible)."""
+def build_generator(spec_cls: Any) -> stats.rv_continuous:
+    """Create a SciPy generator with the family's declared shape arguments."""
+    shapes = getattr(spec_cls, "scipy_shapes", _iter_param_names(spec_cls))
+    return _generator_class(spec_cls)(name=spec_cls.__name__, shapes=", ".join(shapes))
 
-    def __init__(self, spec_cls):
-        self._spec_cls = spec_cls
 
-        # Determine which parameters are shape parameters
-        if hasattr(spec_cls, "scipy_shapes"):
-            self._spec_param_names: tuple[str, ...] = tuple(spec_cls.scipy_shapes)
-        else:
-            self._spec_param_names = _iter_param_names(spec_cls)
+def build_distribution(spec_instance_or_class: Any, **params: Any) -> FrozenPearson:
+    """Freeze an explicit family or the spec recovered from supplied moments."""
+    if inspect.isclass(spec_instance_or_class):
+        spec_cls = spec_instance_or_class
+        return build_generator(spec_cls)(**_map_parameters(spec_cls, params))
+    if params:
+        raise TypeError("Cannot supply additional parameters with a fitted spec")
+    return build_from_spec(spec_instance_or_class)
 
-        self._shape_param_names: tuple[str, ...] = tuple(
-            self._map_param_name(n) for n in self._spec_param_names
-        )
-        shapes = ", ".join(self._shape_param_names)
 
-        # Capture for closure
-        spec_param_names = self._spec_param_names
+def build_from_spec(
+    spec: Any, *, moment_targets: tuple[float, float, float, float] | None = None
+) -> FrozenPearson:
+    """Keep the input ratios on the frozen law, independent of cached unit shapes."""
+    spec_cls = type(spec)
+    values = {name: getattr(spec, name) for name in _iter_param_names(spec_cls)}
+    frozen = build_generator(spec_cls)(**_map_parameters(spec_cls, values))
+    if spec.kind in {PearsonType.IV, PearsonType.V, PearsonType.VI, PearsonType.VII}:
+        frozen._pearson_moments.targets = moment_targets
+    if isinstance(frozen, _SpecDelegatingFrozenDistribution):
+        frozen._spec = spec
+        return frozen
+    return _attach_spec_instance_methods(frozen, spec)
 
-        # Cache for specs
-        spec_cache: dict[tuple[Any, ...], Any] = {}
 
-        def get_spec(**params: Any) -> Any:
-            # Convert 0-d arrays to scalars to ensure hashability and compatibility
-            clean_params: SpecParams = {}
-            for k, v in params.items():
-                if hasattr(v, "shape") and v.shape == ():
-                    clean_params[k] = v.item()
-                else:
-                    clean_params[k] = v
+@lru_cache(maxsize=len(PearsonType))
+def _generator_class(spec_cls: Any) -> type[stats.rv_continuous]:
+    """Share the adapter class and bounded shape cache, never a generator's RNG."""
+    spec_param_names = getattr(spec_cls, "scipy_shapes", _iter_param_names(spec_cls))
 
-            key = tuple(clean_params.get(name) for name in spec_param_names)
-            try:
-                hash(key)
-            except Exception:
-                return spec_cls(**clean_params)
+    @lru_cache(maxsize=_SPEC_CACHE_SIZE)
+    def cached_spec(*values: Any) -> Any:
+        return spec_cls(**_zip_param_names(spec_param_names, values))
 
-            if key not in spec_cache:
-                spec_cache[key] = spec_cls(**clean_params)
-            return spec_cache[key]
+    def get_spec(*values: Any) -> Any:
+        # Zero-dimensional arrays cannot be cache keys. Affine
+        # parameters stay outside this cache of unit laws.
+        return cached_spec(*(float(v) for v in values))
 
-        def make_params(args: tuple[Any, ...]) -> SpecParams:
-            return _zip_param_names(spec_param_names, args)
+    class _RV(stats.rv_continuous):
+        _spec_cache_info = staticmethod(cached_spec.cache_info)
 
-        class _RV(stats.rv_continuous):
-            def __reduce__(self):
-                # The class is created per spec inside this closure, so it
-                # cannot be pickled by reference; rebuild it from the
-                # importable spec class instead.
-                return (_rebuild_generator, (spec_cls,))
+        def __reduce__(self):
+            # The class is created per spec inside this closure, so it
+            # cannot be pickled by reference; rebuild it from the
+            # importable spec class instead.
+            return (_rebuild_generator, (spec_cls, self.random_state))
 
-            def freeze(self, *args, **kwds):
-                frozen = super().freeze(*args, **kwds)
-                if spec_cls.kind == PearsonType.IV:
-                    shapes, loc, scale = self._parse_args(*args, **kwds)
-                    if all(np.ndim(value) == 0 for value in (*shapes, loc, scale)):
-                        spec = spec_cls(**make_params(shapes), loc=float(loc), scale=float(scale))
-                        return _attach_spec_instance_methods(frozen, spec)
-                return frozen
+        def _validate_frozen(self, shapes, loc, scale):
+            _validate_affine_params({"loc": loc, "scale": scale})
+            for name, value in zip(spec_param_names, shapes, strict=True):
+                for item in _real_parameter(name, value).flat:
+                    spec_cls._validate_param_values({name: item})
+            np.broadcast_shapes(*(np.shape(value) for value in (*shapes, loc, scale)))
+            if spec_cls.kind in _BETA_TYPES:
+                with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                    _, _, lower, width, upper = _beta_geometry(spec_cls.kind, shapes, loc, scale)
+                if not np.all(
+                    np.isfinite(width) & np.isfinite(lower) & np.isfinite(upper) & (lower < upper)
+                ):
+                    raise PrecisionError("Bounded support cannot be resolved in float64")
 
-            def _physical_beta(self, x, args, kwds, *, survival=False, logarithmic=False):
-                # Work in physical support coordinates: subtracting loc and then
-                # adding a half-width can erase representable endpoint increments.
-                from ..types._beta_numerics import physical_beta_probability
-
-                shape_args, loc, scale = self._parse_args(*args, **kwds)
-
-                def evaluate(value, *values):
-                    shapes, location, factor = values[:-2], values[-2], values[-1]
-                    if not (np.isfinite(location) and np.isfinite(factor) and factor > 0):
-                        return math.nan
-                    spec = get_spec(**_zip_param_names(spec_param_names, shapes))
-                    kind = spec.kind
-                    if kind == PearsonType.I:
-                        a, b = spec.a, spec.b
-                    elif kind == PearsonType.II:
-                        a = b = spec.m + 1
-                    elif kind == PearsonType.VIII:
-                        a = b = spec.m
-                    elif kind == PearsonType.IX:
-                        a, b = 1.0, spec.m
-                    else:
-                        a, b = spec.m, spec.n
-                    lower, upper = spec._get_support()
-                    physical_lower = location + factor * lower
-                    width = factor * (upper - lower)
-                    physical_upper = location + factor * upper
-                    return physical_beta_probability(
-                        a,
-                        b,
-                        value,
-                        physical_lower,
-                        width,
-                        upper=physical_upper,
-                        survival=survival,
-                        logarithmic=logarithmic,
+        def freeze(self, *args, **kwds):
+            shapes, loc, scale = self._parse_args(*args, **kwds)
+            self._validate_frozen(shapes, loc, scale)
+            frozen = super().freeze(*args, **kwds)
+            frozen.kind = spec_cls.kind
+            # Keep the ordinary SciPy frozen interface and its RNG. Bound
+            # methods pickle together and share only this law's own inputs.
+            moments = FrozenMoments(frozen.dist, frozen.args, frozen.kwds, frozen.kind.name)
+            frozen._pearson_moments = moments
+            frozen.moment = moments.moment
+            frozen.moment_exists = moments.moment_exists
+            frozen.moment_existence_limit = moments.moment_existence_limit
+            if frozen.kind in _BETA_TYPES:
+                beta = FrozenBetaQuantiles(
+                    _beta_geometry(frozen.kind, shapes, loc, scale), _beta_center(frozen.kind, loc)
+                )
+                frozen.ppf_extended = beta.ppf_extended
+                frozen.isf_extended = beta.isf_extended
+                frozen.cdf_extended = beta.cdf_extended
+                frozen.sf_extended = beta.sf_extended
+            if spec_cls.kind == PearsonType.IV:
+                if all(np.ndim(value) == 0 for value in (*shapes, loc, scale)):
+                    spec = spec_cls(
+                        **_zip_param_names(spec_param_names, shapes),
+                        loc=float(loc),
+                        scale=float(scale),
                     )
+                    return _attach_spec_instance_methods(frozen, spec)
+            return frozen
 
-                result = np.vectorize(evaluate, otypes=[float])(x, *shape_args, loc, scale)
-                return result.item() if result.shape == () else result
+        def _beta_parameters(self, args, kwds):
+            # These physical-coordinate methods bypass SciPy's default
+            # shape mask. In particular m + 1 can be positive for an
+            # invalid Type II m. Mask individual invalid inputs.
+            shapes, loc, scale = self._parse_args(*args, **kwds)
+            with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                a, b, lo, width, hi = _beta_geometry(spec_cls.kind, shapes, loc, scale)
+            valid = (
+                self._argcheck(*shapes)
+                & np.isfinite(width)
+                & np.isfinite(lo)
+                & np.isfinite(hi)
+                & (lo < hi)
+                & (np.asarray(scale) > 0)
+            )
+            return a, b, lo, np.where(valid, width, np.nan), hi, _beta_center(spec_cls.kind, loc)
 
-            def cdf(self, x, *args, **kwds):
-                if spec_cls.kind in {
-                    PearsonType.I,
-                    PearsonType.II,
-                    PearsonType.VIII,
-                    PearsonType.IX,
-                    PearsonType.XII,
-                }:
-                    return self._physical_beta(x, args, kwds)
-                return super().cdf(x, *args, **kwds)
+        def _density(self, x, args, kwds, *, logarithmic):
+            if spec_cls.kind in _BETA_TYPES:
+                from ..types._beta_numerics import physical_beta_density
 
-            def sf(self, x, *args, **kwds):
-                if spec_cls.kind in {
-                    PearsonType.I,
-                    PearsonType.II,
-                    PearsonType.VIII,
-                    PearsonType.IX,
-                    PearsonType.XII,
-                }:
-                    return self._physical_beta(x, args, kwds, survival=True)
-                return super().sf(x, *args, **kwds)
+                a, b, lo, width, hi, center = self._beta_parameters(args, kwds)
+                return physical_beta_density(
+                    a, b, x, lo, width, hi, center=center, logarithmic=logarithmic
+                )
+            if spec_cls.kind == PearsonType.III:
+                from ..types.type3_gamma import gamma_density
 
-            def logcdf(self, x, *args, **kwds):
-                if spec_cls.kind in {
-                    PearsonType.I,
-                    PearsonType.II,
-                    PearsonType.VIII,
-                    PearsonType.IX,
-                    PearsonType.XII,
-                }:
-                    return self._physical_beta(x, args, kwds, logarithmic=True)
-                return super().logcdf(x, *args, **kwds)
+                (k,), loc, scale = self._parse_args(*args, **kwds)
+                return gamma_density(x, k, loc, scale, logarithmic=logarithmic)
+            method = super().logpdf if logarithmic else super().pdf
+            return method(x, *args, **kwds)
 
-            def logsf(self, x, *args, **kwds):
-                if spec_cls.kind in {
-                    PearsonType.I,
-                    PearsonType.II,
-                    PearsonType.VIII,
-                    PearsonType.IX,
-                    PearsonType.XII,
-                }:
-                    return self._physical_beta(x, args, kwds, survival=True, logarithmic=True)
-                return super().logsf(x, *args, **kwds)
+        def pdf(self, x, *args, **kwds):
+            return self._density(x, args, kwds, logarithmic=False)
 
-            def _refine_physical_quantiles(self, q, proposed, args, kwds, *, survival=False):
-                if spec_cls.kind not in {
-                    PearsonType.I,
-                    PearsonType.II,
-                    PearsonType.VIII,
-                    PearsonType.IX,
-                    PearsonType.XII,
-                }:
-                    return proposed
-                from ..types._beta_numerics import (
-                    BetaQuantilePrecisionWarning,
-                    best_representable_quantile,
-                    beta_ppf_roundtrip_tolerance,
-                    beta_ppf_warning_threshold,
+        def logpdf(self, x, *args, **kwds):
+            return self._density(x, args, kwds, logarithmic=True)
+
+        def _physical_beta(self, x, args, kwds, *, survival=False, logarithmic=False):
+            # Work in physical support coordinates: subtracting loc and then
+            # adding a half-width can erase representable endpoint increments.
+            from ..types._beta_numerics import physical_beta_probabilities
+
+            a, b, lo, width, hi, center = self._beta_parameters(args, kwds)
+            return physical_beta_probabilities(
+                a, b, x, lo, width, hi, center=center, survival=survival, logarithmic=logarithmic
+            )
+
+        def cdf(self, x, *args, **kwds):
+            if spec_cls.kind in _BETA_TYPES:
+                return self._physical_beta(x, args, kwds)
+            if spec_cls.kind == PearsonType.III:
+                from ..types.type3_gamma import gamma_probability
+
+                (k,), loc, scale = self._parse_args(*args, **kwds)
+                if np.ndim(scale) or scale != 1:
+                    return gamma_probability(x, k, loc, scale)
+            return super().cdf(x, *args, **kwds)
+
+        def sf(self, x, *args, **kwds):
+            if spec_cls.kind in _BETA_TYPES:
+                return self._physical_beta(x, args, kwds, survival=True)
+            if spec_cls.kind == PearsonType.III:
+                from ..types.type3_gamma import gamma_probability
+
+                (k,), loc, scale = self._parse_args(*args, **kwds)
+                if np.ndim(scale) or scale != 1:
+                    return gamma_probability(x, k, loc, scale, survival=True)
+            return super().sf(x, *args, **kwds)
+
+        def logcdf(self, x, *args, **kwds):
+            if spec_cls.kind in _BETA_TYPES:
+                return self._physical_beta(x, args, kwds, logarithmic=True)
+            if spec_cls.kind in (PearsonType.III, PearsonType.VI):
+                from ..types._log_tails import one_sided_log_tail
+
+                shapes, loc, scale = self._parse_args(*args, **kwds)
+                return one_sided_log_tail(x, shapes, loc, scale, survival=False)
+            return super().logcdf(x, *args, **kwds)
+
+        def logsf(self, x, *args, **kwds):
+            if spec_cls.kind in _BETA_TYPES:
+                return self._physical_beta(x, args, kwds, survival=True, logarithmic=True)
+            if spec_cls.kind in (PearsonType.III, PearsonType.VI):
+                from ..types._log_tails import one_sided_log_tail
+
+                shapes, loc, scale = self._parse_args(*args, **kwds)
+                return one_sided_log_tail(x, shapes, loc, scale, survival=True)
+            return super().logsf(x, *args, **kwds)
+
+        def _public_quantile(self, q, args, kwds, *, survival=False):
+            if spec_cls.kind not in _BETA_TYPES:
+                function = super().isf if survival else super().ppf
+                return function(q, *args, **kwds)
+            from ..types._beta_numerics import physical_beta_quantile
+
+            a, b, lo, width, hi, center = self._beta_parameters(args, kwds)
+            return physical_beta_quantile(a, b, q, lo, width, hi, center=center, survival=survival)
+
+        def rvs(self, *args, **kwds):
+            if spec_cls.kind not in _BETA_TYPES:
+                return super().rvs(*args, **kwds)
+            # Keep SciPy's size, broadcasting and random-state semantics,
+            # but apply the inverse on the final support before rounding.
+            random_state = kwds.pop("random_state", None)
+            shapes, loc, scale, size = self._parse_args_rvs(*args, **kwds)
+            self._validate_frozen(shapes, loc, scale)
+            uniforms = stats.uniform.rvs(
+                size=size,
+                random_state=(self.random_state if random_state is None else random_state),
+            )
+            return self.ppf(uniforms, *shapes, loc=loc, scale=scale)
+
+        def ppf(self, q, *args, **kwds):
+            return self._public_quantile(q, args, kwds)
+
+        def isf(self, q, *args, **kwds):
+            return self._public_quantile(q, args, kwds, survival=True)
+
+        def _get_support(self, *args):
+            def limits(*values):
+                return get_spec(*values)._get_support()
+
+            if all(np.ndim(v) == 0 for v in args):
+                return limits(*args)
+            return np.vectorize(limits, otypes=[float, float])(*args)
+
+        def _argcheck(self, *args):
+            if not args:
+                return True
+
+            def check(*values: Any) -> bool:
+                return spec_cls._check_param_values(**_zip_param_names(spec_param_names, values))
+
+            if all(np.ndim(v) == 0 for v in args):
+                return check(*(float(np.asarray(v)) for v in args))
+            return np.vectorize(check, otypes=[bool])(*args)
+
+        def _open_support_mask(self, x, *args):
+            # Some Pearson types (e.g., Type I) are defined on closed bounds.
+            # Allow CDF evaluation exactly at the support edges for those types.
+            if getattr(spec_cls, "closed_support", False):
+                a, b = self._get_support(*args)
+                return (x >= np.asarray(a)) & (x <= np.asarray(b))
+            return super()._open_support_mask(x, *args)
+
+        def moment(self, order, *args, **kwds):
+            return self._physical_moment(order, args, kwds)
+
+        def _physical_moment(self, order, args, kwds, *, reflect_about=None):
+            from ._raw_moments import moment_order, raw_moment
+
+            n = moment_order(order)
+            shapes, loc, scale = self._parse_args(*args, **kwds)
+
+            def evaluate(location, factor, *params):
+                if not (
+                    factor > 0 and np.isfinite([location, factor]).all() and self._argcheck(*params)
+                ):
+                    return math.nan
+                return raw_moment(
+                    spec_cls.kind.name, params, location, factor, n, reflect_about=reflect_about
                 )
 
-                shape_args, loc, scale = self._parse_args(*args, **kwds)
+            return np.vectorize(evaluate, otypes=[float])(loc, scale, *shapes)[()]
 
-                def refine(probability, value, *values):
-                    if not (0 < probability < 1 and np.isfinite(value)):
-                        return value
-                    shapes, location, factor = values[:-2], values[-2], values[-1]
-                    kw = {"loc": location, "scale": factor}
-                    method = self.sf if survival else self.cdf
-                    error = abs(float(method(value, *shapes, **kw)) - probability)
-                    tolerance = min(
-                        beta_ppf_roundtrip_tolerance(probability),
-                        1e-9 * min(probability, 1 - probability),
-                    )
-                    if error <= tolerance:
-                        return value
-                    lower, upper = self.support(*shapes, **kw)
-                    if survival:
-                        value = -best_representable_quantile(
-                            probability,
-                            -upper,
-                            -lower,
-                            lambda point: float(self.sf(-point, *shapes, **kw)),
-                        )
-                    else:
-                        value = best_representable_quantile(
-                            probability,
-                            lower,
-                            upper,
-                            lambda point: float(self.cdf(point, *shapes, **kw)),
-                        )
-                    error = abs(float(method(value, *shapes, **kw)) - probability)
-                    if error > beta_ppf_warning_threshold(probability):
-                        warnings.warn(
-                            f"Beta quantile float64_resolution=between_adjacent_support_floats; probability={probability}, error={error}",
-                            BetaQuantilePrecisionWarning,
-                            stacklevel=4,
-                        )
-                    return value
-
-                result = np.vectorize(refine, otypes=[float])(q, proposed, *shape_args, loc, scale)
-                return result.item() if result.shape == () else result
-
-            def _public_quantile(self, q, args, kwds, *, survival=False):
-                from ..types._beta_numerics import BetaQuantilePrecisionWarning
-
-                function = super().isf if survival else super().ppf
-                if spec_cls.kind not in {
-                    PearsonType.I,
-                    PearsonType.II,
-                    PearsonType.VIII,
-                    PearsonType.IX,
-                    PearsonType.XII,
-                }:
-                    return function(q, *args, **kwds)
-                # A warning about the standardized grid need not apply to the
-                # physical grid. Assess precision after the outer affine map.
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", BetaQuantilePrecisionWarning)
-                    result = function(q, *args, **kwds)
-                return self._refine_physical_quantiles(q, result, args, kwds, survival=survival)
-
-            def ppf(self, q, *args, **kwds):
-                return self._public_quantile(q, args, kwds)
-
-            def isf(self, q, *args, **kwds):
-                return self._public_quantile(q, args, kwds, survival=True)
-
-            def _get_support(self, *args):
-                params = make_params(args)
-                # Check for arrays (vectorization support)
-                if any(np.ndim(v) > 0 for v in params.values()):
-
-                    def get_limits(*args_values: Any):
-                        p = _zip_param_names(spec_param_names, args_values)
-                        # Use get_spec to benefit from caching if args_values are scalars
-                        return get_spec(**p)._get_support()
-
-                    vfunc = np.vectorize(get_limits, otypes=[float, float])
-                    # Unpack args for vectorize
-                    inputs = [params[n] for n in spec_param_names]
-                    return vfunc(*inputs)
-
-                spec = get_spec(**params)
-                return spec._get_support()
-
-            def _argcheck(self, *args):
-                # Validate shape parameters against the spec's declared
-                # constraint metadata. Note SciPy also calls _get_support
-                # (which constructs the spec and raises ValueError) before
-                # honoring this mask, so invalid frozen construction still
-                # raises; this mask covers SciPy paths that consult it first.
-                if not args:
-                    return True
-
-                def check(*values: Any) -> bool:
-                    return spec_cls._check_param_values(
-                        **_zip_param_names(spec_param_names, values)
-                    )
-
-                if all(np.ndim(v) == 0 for v in args):
-                    return check(*(float(np.asarray(v)) for v in args))
-                return np.vectorize(check, otypes=[bool])(*args)
-
-            def _open_support_mask(self, x, *args):
-                # Some Pearson types (e.g., Type I) are defined on closed bounds.
-                # Allow CDF evaluation exactly at the support edges for those types.
-                if getattr(spec_cls, "closed_support", False):
-                    a, b = self._get_support(*args)
-                    return (x >= np.asarray(a)) & (x <= np.asarray(b))
-                return super()._open_support_mask(x, *args)
-
-            def moment(self, order, *args, **kwds):
-                if spec_cls.kind != PearsonType.VII:
-                    return super().moment(order, *args, **kwds)
-                shapes, loc, scale = self._parse_args(*args, **kwds)
-
-                def evaluate(nu, location, factor):
-                    if not (nu > 0 and factor > 0 and np.isfinite([nu, location, factor]).all()):
-                        return math.nan
-                    return spec_cls(nu=nu, loc=location, scale=factor).moment(order)
-
-                result = np.vectorize(evaluate, otypes=[float])(*shapes, loc, scale)
-                return result[()]
-
-            def _munp(self, order, *args):
-                def evaluate(*shapes):
-                    spec = get_spec(**_zip_param_names(spec_param_names, shapes))
-                    if spec.kind in {PearsonType.V, PearsonType.VI, PearsonType.XI}:
-                        power = spec.n if spec.kind == PearsonType.VI else spec.m
-                        if order >= power:
-                            return math.inf
-                    if hasattr(spec, "moment"):
-                        return spec.moment(order)
-                    return super(_RV, self)._munp(order, *shapes)
-
-                return np.vectorize(evaluate, otypes=[float])(*args) if args else evaluate()
-
-            def _stats(self, *args, **kwds):
-                params = make_params(args)
-                # Check for arrays (vectorization support)
-                if any(np.ndim(v) > 0 for v in params.values()):
-
-                    def get_stats(*args_values: Any):
-                        p = _zip_param_names(spec_param_names, args_values)
-                        spec = get_spec(**p)
-                        return spec.mean(), spec.var(), spec.skew(), spec.kurt() - 3.0
-
-                    vfunc = np.vectorize(get_stats, otypes=[float, float, float, float])
-                    inputs = [params[n] for n in spec_param_names]
-                    return vfunc(*inputs)
-
-                spec = get_spec(**params)
+        def _stats(self, *args, **kwds):
+            def summary(*values):
+                spec = get_spec(*values)
                 return spec.mean(), spec.var(), spec.skew(), spec.kurt() - 3.0
 
-            def _pdf(self, x, *args):
-                params = make_params(args)
-                x_arr = np.asarray(x)
+            if all(np.ndim(v) == 0 for v in args):
+                return summary(*args)
+            return np.vectorize(summary, otypes=[float] * 4)(*args)
 
-                if x_arr.shape == () and all(np.asarray(v).shape == () for v in params.values()):
-                    return get_spec(**params).pdf(float(x_arr))
+        def _pdf(self, x, *args):
+            return self._evaluate("pdf", x, args)
 
-                def f(xi, *pi):
-                    spec = get_spec(**_zip_param_names(spec_param_names, pi))
-                    return spec.pdf(float(xi))
+        def _cdf(self, x, *args):
+            return self._evaluate("cdf", x, args)
 
-                return np.vectorize(f, otypes=[float])(
-                    x_arr, *[np.asarray(params[n]) for n in spec_param_names]
-                )
+        def _ppf(self, q, *args):
+            return self._evaluate("ppf", q, args)
 
-            def _evaluate(self, method, x, args):
-                params = make_params(args)
+        def _evaluate(self, method, x, args):
+            def evaluate(value, *shapes):
+                spec = get_spec(*shapes)
+                function = getattr(spec, method, None)
+                if function is not None:
+                    return function(float(value))
+                if method == "logcdf":
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        return np.log(spec.cdf(float(value)))
+                if method == "logsf":
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        return np.log(spec.sf(float(value)))
+                raise AttributeError(method)
 
-                def evaluate(value, *shapes):
-                    spec = get_spec(**_zip_param_names(spec_param_names, shapes))
-                    function = getattr(spec, method, None)
-                    if function is not None:
-                        return function(float(value))
-                    if method == "logcdf":
-                        with np.errstate(divide="ignore", invalid="ignore"):
-                            return np.log(spec.cdf(float(value)))
-                    if method == "logsf":
-                        with np.errstate(divide="ignore", invalid="ignore"):
-                            return np.log(spec.sf(float(value)))
-                    raise AttributeError(method)
+            if np.ndim(x) == 0 and all(np.ndim(v) == 0 for v in args):
+                return evaluate(x, *args)
+            # SciPy may expand a single shape into a repeated array when
+            # masking inputs. A single spec can then evaluate the whole batch.
+            # Genuinely varying shapes still require per-element dispatch.
+            if np.size(x) and hasattr(spec_cls, f"{method}_vec"):
+                shapes = tuple(np.asarray(v) for v in args)
+                if all(v.size and (v.size == 1 or np.all(v == v.flat[0])) for v in shapes):
+                    spec = get_spec(*(v.flat[0] for v in shapes))
+                    return getattr(spec, f"{method}_vec")(x)
+            return np.vectorize(evaluate, otypes=[float])(x, *args)
 
-                return np.vectorize(evaluate, otypes=[float])(
-                    np.asarray(x), *[np.asarray(params[n]) for n in spec_param_names]
-                )
+        def _logpdf(self, x, *args):
+            return self._evaluate("logpdf", x, args)
 
-            def _logpdf(self, x, *args):
-                return self._evaluate("logpdf", x, args)
+        def _sf(self, x, *args):
+            return self._evaluate("sf", x, args)
 
-            def _sf(self, x, *args):
-                return self._evaluate("sf", x, args)
+        def _isf(self, q, *args):
+            return self._evaluate("isf", q, args)
 
-            def _isf(self, q, *args):
-                return self._evaluate("isf", q, args)
+        def _logcdf(self, x, *args):
+            return self._evaluate("logcdf", x, args)
 
-            def _logcdf(self, x, *args):
-                return self._evaluate("logcdf", x, args)
+        def _logsf(self, x, *args):
+            return self._evaluate("logsf", x, args)
 
-            def _logsf(self, x, *args):
-                return self._evaluate("logsf", x, args)
+        def _entropy(self, *args):
+            def evaluate(*shapes):
+                return get_spec(*shapes).entropy()
 
-            def _entropy(self, *args):
-                def evaluate(*shapes):
-                    return get_spec(**_zip_param_names(spec_param_names, shapes)).entropy()
+            return np.vectorize(evaluate, otypes=[float])(*args) if args else evaluate()
 
-                return np.vectorize(evaluate, otypes=[float])(*args) if args else evaluate()
-
-            def _cdf(self, x, *args):
-                params = make_params(args)
-                x_arr = np.asarray(x)
-
-                if x_arr.shape == () and all(np.asarray(v).shape == () for v in params.values()):
-                    return get_spec(**params).cdf(float(x_arr))
-
-                def f(xi, *pi):
-                    spec = get_spec(**_zip_param_names(spec_param_names, pi))
-                    return spec.cdf(float(xi))
-
-                return np.vectorize(f, otypes=[float])(
-                    x_arr, *[np.asarray(params[n]) for n in spec_param_names]
-                )
-
-            def _ppf(self, q, *args):
-                params = make_params(args)
-                q_arr = np.asarray(q)
-
-                if q_arr.shape == () and all(np.asarray(v).shape == () for v in params.values()):
-                    return get_spec(**params).ppf(float(q_arr))
-
-                def f(qi, *pi):
-                    spec = get_spec(**_zip_param_names(spec_param_names, pi))
-                    return spec.ppf(float(qi))
-
-                return np.vectorize(f, otypes=[float])(
-                    q_arr, *[np.asarray(params[n]) for n in spec_param_names]
-                )
-
-        self._rv = _RV(name=spec_cls.__name__, shapes=shapes)
-
-    def __getattr__(self, item):
-        return getattr(self._rv, item)
-
-    @property
-    def rv(self):
-        return self._rv
-
-    @staticmethod
-    def _map_param_name(name: str) -> str:
-        # rv_continuous reserves `loc` and `scale` and will generate call
-        # signatures that conflict if we use these as shape names.
-        if name == "loc":
-            return "loc_"
-        if name == "scale":
-            return "scale_"
-        return name
-
-    @classmethod
-    def map_params_for_dist(cls, spec_cls, spec_params: dict[str, Any]) -> dict[str, Any]:
-        """Map spec parameter names to the shape names used by the rv wrapper."""
-        out: dict[str, Any] = {}
-
-        # Determine which parameters are shape parameters
-        if hasattr(spec_cls, "scipy_shapes"):
-            param_names = tuple(spec_cls.scipy_shapes)
-        else:
-            param_names = _iter_param_names(spec_cls)
-
-        # Explicitly handle loc and scale if present (unless mapped as shapes)
-        has_loc_shape = "loc" in param_names
-        has_scale_shape = "scale" in param_names
-        if "loc" in spec_params and not has_loc_shape:
-            out["loc"] = spec_params["loc"]
-        elif "lambda_" in spec_params:
-            # Type XII uses lambda_ as location (center)
-            out["loc"] = spec_params["lambda_"]
-
-        if "scale" in spec_params and not has_scale_shape:
-            out["scale"] = spec_params["scale"]
-        elif "theta" in spec_params and "theta" not in param_names:
-            out["scale"] = spec_params["theta"]
-        elif "beta" in spec_params and "beta" not in param_names:
-            out["scale"] = spec_params["beta"]
-        elif "sigma" in spec_params and "sigma" not in param_names:
-            out["scale"] = spec_params["sigma"]
-        elif "b" in spec_params and getattr(spec_cls, "scipy_scale_param", None) == "b":
-            out["scale"] = spec_params["b"]
-        elif "a" in spec_params and "a" not in param_names:
-            # 'a' is usually a shape parameter (Type I bounds it); specs where
-            # it acts as the SciPy scale declare that via scipy_scale_param.
-            if getattr(spec_cls, "scipy_scale_param", None) == "a":
-                out["scale"] = spec_params["a"]
-
-        for name in param_names:
-            if name in spec_params:
-                out[cls._map_param_name(name)] = spec_params[name]
-
-        # Preserve any extra kwargs (should be rare) without mapping.
-        # But do NOT include parameters that are in the spec but excluded from shapes!
-        all_spec_params = set(_iter_param_names(spec_cls))
-
-        for k, v in spec_params.items():
-            if k not in out and k not in {"loc", "scale"} and k not in param_names:
-                # Only pass it if it's NOT a known spec parameter (or if we want to pass it anyway?)
-                # If it IS a spec parameter but not in param_names, it means it's excluded (like loc/scale equivalents).
-                # We should NOT pass it to rv_continuous as a shape parameter.
-                if k not in all_spec_params:
-                    out[k] = v
-        return out
+    return _RV

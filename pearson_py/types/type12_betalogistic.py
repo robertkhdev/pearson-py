@@ -6,13 +6,13 @@ from typing import Any, ClassVar
 
 import numpy as np
 from scipy import stats
-from scipy.stats import beta as _log_reference
 
 from ..core._factory import PearsonType
 from ..core._moments import pearson_coefficients_from_variance
 from ._base import BasePearsonSpec
 from ._beta_numerics import (
     map_standardized_beta_quantile_to_support,
+    physical_beta_density,
     physical_beta_isf,
     physical_beta_probability,
     stable_beta_ppf_standardized,
@@ -42,6 +42,8 @@ class Type12Spec(BasePearsonSpec):
 
     kind: ClassVar[PearsonType] = PearsonType.XII
     scipy_shapes: ClassVar[tuple[str, ...]] = ("m", "n")
+    scipy_loc_param: ClassVar[str] = "lambda_"
+    scipy_scale_param: ClassVar[str] = "sigma"
     parameters: ClassVar[tuple[dict[str, Any], ...]] = (
         {"name": "m", "constraint": "positive", "finite": True, "default": 2.0},
         {"name": "n", "constraint": "positive", "finite": True, "default": 2.0},
@@ -90,16 +92,28 @@ class Type12Spec(BasePearsonSpec):
 
     def pdf(self, x: float) -> float:
         """Probability density function."""
-        # Type XII is equivalent to Beta(m, n) on (lambda-sigma, lambda+sigma)
-        # Use scipy.stats.beta with loc=lambda-sigma, scale=2*sigma
         return float(
-            stats.beta.pdf(x, self.m, self.n, loc=self.lambda_ - self.sigma, scale=2 * self.sigma)
+            physical_beta_density(
+                self.m,
+                self.n,
+                x,
+                self.lambda_ - self.sigma,
+                2 * self.sigma,
+                self.lambda_ + self.sigma,
+                logarithmic=False,
+            )
         )
 
     def pdf_vec(self, x: np.ndarray) -> np.ndarray:
         """Vectorized probability density function."""
-        return stats.beta.pdf(
-            x, self.m, self.n, loc=self.lambda_ - self.sigma, scale=2 * self.sigma
+        return physical_beta_density(
+            self.m,
+            self.n,
+            x,
+            self.lambda_ - self.sigma,
+            2 * self.sigma,
+            self.lambda_ + self.sigma,
+            logarithmic=False,
         )
 
     def cdf(self, x: float) -> float:
@@ -182,8 +196,14 @@ class Type12Spec(BasePearsonSpec):
     def logpdf(self, x):
         """Evaluate logpdf directly in log space."""
         return float(
-            _log_reference.logpdf(
-                x, self.m, self.n, loc=self.lambda_ - self.sigma, scale=2 * self.sigma
+            physical_beta_density(
+                self.m,
+                self.n,
+                x,
+                self.lambda_ - self.sigma,
+                2 * self.sigma,
+                self.lambda_ + self.sigma,
+                logarithmic=True,
             )
         )
 
@@ -255,14 +275,9 @@ class Type12Spec(BasePearsonSpec):
         """
         Create Type XII spec from moments using exact Pearson system coefficients.
         """
-        # Import helper here to avoid circular imports
-
         # 1. Get Pearson DE coefficients
-        try:
-            # Mean-centered coefficients avoid cancellation for large |mean|.
-            params = pearson_coefficients_from_variance(0.0, var, skew, kurt)
-        except Exception as e:
-            raise ValueError(f"Failed to recover parameters from moments: {e}") from e
+        # Center before solving to avoid cancellation at large absolute means.
+        params = pearson_coefficients_from_variance(0.0, var, skew, kurt)
 
         b0 = params["b0"]
         b1 = params["b1"]

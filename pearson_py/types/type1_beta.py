@@ -13,6 +13,7 @@ from ..core._moments import check_moment_bounds
 from ._base import BasePearsonSpec
 from ._beta_numerics import (
     map_standardized_beta_quantile_to_support,
+    physical_beta_density,
     physical_beta_isf,
     physical_beta_probability,
     stable_beta_cdf_standardized,
@@ -70,11 +71,17 @@ class Type1BetaSpec(BasePearsonSpec):
 
     def pdf(self, x: float) -> float:
         """Probability density function."""
-        return float(beta.pdf(x, self.a, self.b, loc=self.loc, scale=self.scale))
+        return float(
+            physical_beta_density(
+                self.a, self.b, x, self.loc, self.scale, self.loc + self.scale, logarithmic=False
+            )
+        )
 
     def pdf_vec(self, x):
         """Vectorized probability density function."""
-        return beta.pdf(x, self.a, self.b, loc=self.loc, scale=self.scale)
+        return physical_beta_density(
+            self.a, self.b, x, self.loc, self.scale, self.loc + self.scale, logarithmic=False
+        )
 
     def _warn_unstable_evaluation(self, context: str, detail: str) -> None:
         warn_unstable_beta_evaluation(
@@ -150,11 +157,17 @@ class Type1BetaSpec(BasePearsonSpec):
 
     def logpdf(self, x: float) -> float:
         """Log probability density function."""
-        return float(beta.logpdf(x, self.a, self.b, loc=self.loc, scale=self.scale))
+        return float(
+            physical_beta_density(
+                self.a, self.b, x, self.loc, self.scale, self.loc + self.scale, logarithmic=True
+            )
+        )
 
     def logpdf_vec(self, x):
         """Vectorized log probability density function."""
-        return beta.logpdf(x, self.a, self.b, loc=self.loc, scale=self.scale)
+        return physical_beta_density(
+            self.a, self.b, x, self.loc, self.scale, self.loc + self.scale, logarithmic=True
+        )
 
     def sf(self, x: float) -> float:
         """Evaluate the physical survival probability stably."""
@@ -214,7 +227,8 @@ class Type1BetaSpec(BasePearsonSpec):
         """Variance of the distribution."""
         num = self.a * self.b
         den = (self.a + self.b) ** 2 * (self.a + self.b + 1)
-        return (self.scale**2) * (num / den)
+        # The width can exceed sqrt(float64_max) for a finite variance.
+        return self.scale * ((num / den) * self.scale)
 
     def skew(self) -> float:
         """Skewness of the distribution."""
@@ -254,6 +268,7 @@ class Type1BetaSpec(BasePearsonSpec):
         kurt: float,
         *,
         bounds: tuple[float, float] | None = None,
+        adopt_bounds: bool = False,
     ) -> "Type1BetaSpec":
         """Recover beta shapes from standardized moments and then determine support."""
         if not var > 0:
@@ -275,8 +290,11 @@ class Type1BetaSpec(BasePearsonSpec):
         left, right = (smaller, larger) if skew >= 0 else (larger, smaller)
         width = math.sqrt(var) * math.sqrt((total + 1) / (left * right))
         lower = mean - width * left
+        if adopt_bounds and bounds is None:
+            raise ValueError("adopt_bounds requires explicit bounds")
         if bounds is not None:
             check_moment_bounds(bounds, (lower, lower + width), var, cls.kind.name)
-            lower, upper = bounds
-            width = upper - lower
+            if adopt_bounds:
+                lower, upper = bounds
+                width = upper - lower
         return cls(a=total * left, b=total * right, loc=lower, scale=width)
