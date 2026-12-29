@@ -2,13 +2,13 @@
 
 ## Source installation
 
-The repository is [robertkhdev/pearson-py](https://github.com/robertkhdev/pearson-py).
-A PyPI publication has not been established. Clone the source or obtain its
-archive, enter the project root, and run:
+For this candidate, start in the extracted 0.2.0b2 source directory.
+The [repository](https://github.com/robertkhdev/pearson-py) can contain a
+different revision. Record the archive digest or exact commit used.
+The [reproduction procedure](NUMERICAL_VALIDATION.md#reproducing-an-installed-build)
+uses a separate wheel installation.
 
 ```bash
-git clone https://github.com/robertkhdev/pearson-py.git
-cd pearson-py
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -53,8 +53,9 @@ independent artifact smoke test.
 - **MomentDomainError:** check finite numbers, positive variance, and Pearson
   kurtosis inputs. Normal inputs are `(mean, variance, 0, 3)`. Use the public
   classifier rather than an approximate homemade domain check.
-- **MLE unavailable:** `MLE` raises `UnsupportedTypeError`. `LMOM` is the MM
-  fallback and cannot repair invalid moments or improve outlier resistance.
+- For `UnsupportedTypeError` on `MLE` or `LMOM`, verify that the build
+  supports the method and that you supplied an [admissible family](ESTIMATION.md#admissible-models).
+  Select `MM` for automatic four-moment family selection.
 - **Nonfinite observations:** investigate their cause before excluding them.
 - **Endpoint precision warning:** examine the reported support-resolution
   condition and choose probabilities appropriate to float64 precision.

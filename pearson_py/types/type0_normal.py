@@ -81,6 +81,9 @@ class Type0NormalSpec(BasePearsonSpec):
         """Log survival function without upper-tail cancellation."""
         return norm.logsf(x, loc=self.loc, scale=self.scale)
 
+    logcdf_vec = logcdf
+    logsf_vec = logsf
+
     def sf(self, x: float) -> float:
         """Survival function."""
         return float(norm.sf(x, loc=self.loc, scale=self.scale))

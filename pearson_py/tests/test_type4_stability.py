@@ -316,3 +316,43 @@ def test_physical_second_moment_does_not_evaluate_an_overflowing_fourth_moment()
 def test_raw_moment_order_rejected(order):
     with pytest.raises(ValueError, match="nonnegative integer"):
         Type4Spec(m=4).moment(order)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("failure", ["arithmetic", "nonfinite", "unsuccessful", "no_interpolant"])
+def test_dense_solver_failure_retries_with_quadrature(monkeypatch, failure):
+    from types import SimpleNamespace
+
+    from pearson_py.types import type4_general
+
+    calls = []
+
+    def bad_solver(*args, **kwargs):
+        calls.append(1)
+        if failure == "arithmetic":
+            np.divide(0.0, 0.0)
+            pytest.fail("The proposal solver must trap invalid arithmetic")
+        return SimpleNamespace(
+            success=failure != "unsuccessful",
+            sol=None if failure == "no_interpolant" else pytest.fail,
+            y=np.array([[0.0, np.nan if failure == "nonfinite" else 0.5, 1.0]]),
+        )
+
+    monkeypatch.setattr(type4_general, "solve_ivp", bad_solver)
+    # Isolate the failed proposal from any cached shapes used by other tests.
+    monkeypatch.setattr(type4_general, "_shape_data", type4_general._Type4Shape)
+    law = Type4Spec(m=4.25, nu=-2.75)
+    for q in [0.01, 0.25, 0.75, 0.99]:
+        assert law.cdf(law.ppf(q)) == pytest.approx(q, abs=2e-12, rel=0)
+        assert law.sf(law.isf(q)) == pytest.approx(q, abs=2e-12, rel=0)
+    assert len(calls) == 1
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_skewed_type_iv_inversion_without_invalid_arithmetic():
+    law = from_moments(0, 1, math.sqrt(3.5), 10.8)
+    levels = np.array([0.0025, 0.01, 0.25, 0.5, 0.75, 0.99, 0.9975])
+    x = law.ppf(levels)
+    assert np.all(np.diff(x) > 0)
+    np.testing.assert_allclose(law.cdf(x), levels, atol=2e-12, rtol=0)
+    np.testing.assert_allclose(law.sf(law.isf(levels)), levels, atol=2e-12, rtol=0)

@@ -61,7 +61,7 @@ def adaptive_quad_pdf_moments(dist) -> tuple[float, float, float, float, float]:
     lower, upper = dist.support()
     raw = []
     for power in range(5):
-        value, _ = quad(
+        value, estimate = quad(
             lambda x, power=power: (x**power) * float(dist.pdf(x)),
             lower,
             upper,
@@ -69,6 +69,7 @@ def adaptive_quad_pdf_moments(dist) -> tuple[float, float, float, float, float]:
             epsrel=1.0e-8,
             limit=300,
         )
+        assert np.isfinite(estimate) and estimate <= 1e-8 * max(1, abs(value))
         raw.append(float(value))
 
     mass, raw1, raw2, raw3, raw4 = raw
@@ -87,16 +88,16 @@ def adaptive_quad_pdf_moments(dist) -> tuple[float, float, float, float, float]:
 @pytest.mark.parametrize("case", ORACLE_CASES, ids=lambda case: case.name)
 def test_capped_pdf_quadrature_recovers_public_distribution_moments(case: OracleCase) -> None:
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("error")
         mass, mean, var, skew, kurt = numerical_pdf_moments(case.dist)
 
     expected_mean, expected_var, expected_skew, expected_kurt = pearson_stats(case.dist)
 
-    assert np.isclose(mass, 1.0, atol=PDF_MOMENT_TOLERANCES["mass"]), case.name
-    assert np.isclose(mean, expected_mean, atol=PDF_MOMENT_TOLERANCES["mean"]), case.name
-    assert np.isclose(var, expected_var, atol=PDF_MOMENT_TOLERANCES["var"]), case.name
-    assert np.isclose(skew, expected_skew, atol=PDF_MOMENT_TOLERANCES["skew"]), case.name
-    assert np.isclose(kurt, expected_kurt, atol=PDF_MOMENT_TOLERANCES["kurt"]), case.name
+    assert np.isclose(mass, 1.0, rtol=0, atol=PDF_MOMENT_TOLERANCES["mass"]), case.name
+    assert np.isclose(mean, expected_mean, rtol=0, atol=PDF_MOMENT_TOLERANCES["mean"]), case.name
+    assert np.isclose(var, expected_var, rtol=0, atol=PDF_MOMENT_TOLERANCES["var"]), case.name
+    assert np.isclose(skew, expected_skew, rtol=0, atol=PDF_MOMENT_TOLERANCES["skew"]), case.name
+    assert np.isclose(kurt, expected_kurt, rtol=0, atol=PDF_MOMENT_TOLERANCES["kurt"]), case.name
 
 
 @pytest.mark.parametrize("case", ORACLE_CASES, ids=lambda case: case.name)
@@ -113,13 +114,13 @@ def test_pdf_moment_profile_records_family_specific_context(case: OracleCase) ->
 @pytest.mark.parametrize("case", HIGH_PRECISION_ORACLE_CASES, ids=lambda case: case.name)
 def test_adaptive_quad_oracle_matches_public_moments_for_hard_families(case: OracleCase) -> None:
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("error")
         mass, mean, var, skew, kurt = adaptive_quad_pdf_moments(case.dist)
 
     expected_mean, expected_var, expected_skew, expected_kurt = pearson_stats(case.dist)
 
-    assert np.isclose(mass, 1.0, atol=1.0e-7), case.name
-    assert np.isclose(mean, expected_mean, atol=1.0e-7), case.name
-    assert np.isclose(var, expected_var, atol=1.0e-6), case.name
-    assert np.isclose(skew, expected_skew, atol=1.0e-5), case.name
-    assert np.isclose(kurt, expected_kurt, atol=1.0e-4), case.name
+    assert np.isclose(mass, 1.0, rtol=0, atol=1.0e-7), case.name
+    assert np.isclose(mean, expected_mean, rtol=0, atol=1.0e-7), case.name
+    assert np.isclose(var, expected_var, rtol=0, atol=1.0e-6), case.name
+    assert np.isclose(skew, expected_skew, rtol=0, atol=1.0e-5), case.name
+    assert np.isclose(kurt, expected_kurt, rtol=0, atol=1.0e-4), case.name

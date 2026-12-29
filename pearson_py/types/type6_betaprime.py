@@ -6,11 +6,11 @@ from typing import Any, ClassVar
 
 import numpy as np
 from scipy import stats
-from scipy.stats import betaprime as _log_reference
 
 from ..core._factory import PearsonType
 from ..core._moments import pearson_coefficients_from_variance
 from ._base import BasePearsonSpec
+from ._log_tails import one_sided_log_tail
 
 __all__ = ["Type6Spec"]
 
@@ -35,6 +35,7 @@ class Type6Spec(BasePearsonSpec):
 
     kind: ClassVar[PearsonType] = PearsonType.VI
     scipy_shapes: ClassVar[tuple[str, ...]] = ("m", "n")
+    scipy_scale_param: ClassVar[str] = "theta"
     parameters: ClassVar[tuple[dict[str, Any], ...]] = (
         {"name": "m", "constraint": "positive", "finite": True, "default": 2.0},
         {"name": "n", "constraint": "positive", "finite": True, "default": 2.0},
@@ -163,11 +164,17 @@ class Type6Spec(BasePearsonSpec):
 
     def logcdf(self, x):
         """Evaluate logcdf directly in log space."""
-        return float(_log_reference.logcdf(x, self.m, self.n, loc=self.loc, scale=self.theta))
+        return float(self.logcdf_vec(x))
+
+    def logcdf_vec(self, x):
+        return one_sided_log_tail(x, (self.m, self.n), self.loc, self.theta, survival=False)
 
     def logsf(self, x):
         """Evaluate logsf directly in log space."""
-        return float(_log_reference.logsf(x, self.m, self.n, loc=self.loc, scale=self.theta))
+        return float(self.logsf_vec(x))
+
+    def logsf_vec(self, x):
+        return one_sided_log_tail(x, (self.m, self.n), self.loc, self.theta, survival=True)
 
     def mean(self) -> float:
         """Mean of the distribution."""
@@ -194,8 +201,10 @@ class Type6Spec(BasePearsonSpec):
         if self.n <= 4:
             return np.nan
 
-        # Use SciPy's implementation for accuracy
-        return float(stats.betaprime.stats(self.m, self.n, moments="k")) + 3.0
+        # For the standardized beta-prime Stein kernel, the third and
+        # fourth moments give beta2 = 3*(n-2 + (n-3)*skew**2/2)/(n-4).
+        # Form the excess directly to avoid subtracting large raw powers.
+        return 3.0 + 6.0 / (self.n - 4) + 1.5 * ((self.n - 3) / (self.n - 4)) * self.skew() ** 2
 
     def _get_support(self) -> tuple[float, float]:
         """Get the support of the distribution."""
@@ -213,12 +222,8 @@ class Type6Spec(BasePearsonSpec):
 
         # 1. Get Pearson DE coefficients
         # (b0 + b1*x + b2*x^2) f' = (a0 + a1*x) f
-        try:
-            # Mean-centered coefficients: the uncentered quadratic loses its
-            # roots to cancellation when |mean| dwarfs the standard deviation.
-            params = pearson_coefficients_from_variance(0.0, var, skew, kurt)
-        except Exception as e:
-            raise ValueError(f"Failed to recover parameters from moments: {e}") from e
+        # Center before solving to avoid cancellation at large absolute means.
+        params = pearson_coefficients_from_variance(0.0, var, skew, kurt)
 
         b0 = params["b0"]
         b1 = params["b1"]
@@ -233,21 +238,14 @@ class Type6Spec(BasePearsonSpec):
                 "Complex roots detected - this moments set corresponds to Type IV, not Type VI"
             )
 
+        # For positive skew, b1 and b2 are positive. The larger root
+        # is the support location, the smaller is location minus theta.
+        # Rationalize the larger root: b1 and sqrt(delta) almost agree
+        # on approach to the gamma boundary. Their direct subtraction
+        # loses the very displacement that determines the first shape.
         sqrt_delta = np.sqrt(delta)
-        r1 = (-b1 - sqrt_delta) / (2 * b2)
-        r2 = (-b1 + sqrt_delta) / (2 * b2)
-
-        # Sort roots so r1 < r2
-        if r1 > r2:
-            r1, r2 = r2, r1
-
-        # For Type VI with positive skew, support is (loc, infinity)
-        # The roots are loc and loc - theta (since theta > 0)
-        # So roots are r_small = loc-theta, r_large = loc.
-        # Thus loc = r2 (larger root) and theta = r2 - r1.
-
-        centered_loc = r2
-        theta = r2 - r1
+        centered_loc = -2.0 * (b0 / (b1 + sqrt_delta))
+        theta = sqrt_delta / b2
 
         # 3. Recover m and n
         # We have mean = loc + theta * m / (n-1)

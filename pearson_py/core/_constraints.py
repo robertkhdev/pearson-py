@@ -41,7 +41,7 @@ class ConstraintBounds(NamedTuple):
 
 _UNBOUNDED = ConstraintBounds(-math.inf, math.inf, False, False)
 _GREATER_PATTERN = re.compile(r"^\s*(\w+)\s*(>=|>)\s*([-+0-9.eE]+)\s*$")
-_RANGE_PATTERN = re.compile(r"^\s*([-+0-9.eE]+)\s*<\s*(\w+)\s*<\s*([-+0-9.eE]+)\s*$")
+_RANGE_PATTERN = re.compile(r"^\s*([-+0-9.eE]+)\s*<\s*(\w+)\s*(<=|<)\s*([-+0-9.eE]+)\s*$")
 
 
 def parse_constraint(constraint: str | None, name: str) -> ConstraintBounds:
@@ -51,7 +51,7 @@ def parse_constraint(constraint: str | None, name: str) -> ConstraintBounds:
     ----------
     constraint : str or None
         One of ``None`` (unconstrained), ``"positive"``,
-        ``"<name> > <c>"``, ``"<name> >= <c>"``, or ``"<lo> < <name> < <hi>"``.
+        ``"<name> > <c>"``, ``"<name> >= <c>"``, or a range with an open lower bound and an open or closed upper bound.
     name : str
         The parameter name the constraint belongs to; a mismatch between
         this and the name embedded in the constraint string is an error in
@@ -80,11 +80,11 @@ def parse_constraint(constraint: str | None, name: str) -> ConstraintBounds:
 
     match = _RANGE_PATTERN.match(constraint)
     if match is not None:
-        low, param, high = match.groups()
+        low, param, operator, high = match.groups()
         if param != name:
             raise ValueError(
                 f"Constraint {constraint!r} names parameter {param!r}, expected {name!r}"
             )
-        return ConstraintBounds(float(low), float(high), False, False)
+        return ConstraintBounds(float(low), float(high), False, operator == "<=")
 
     raise ValueError(f"Unsupported constraint {constraint!r} for parameter {name!r}")

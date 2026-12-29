@@ -43,6 +43,9 @@ def audit(path: Path, root: Path = ROOT) -> dict:
     inspected = 0
     if path.suffix == ".whl":
         with zipfile.ZipFile(path) as archive:
+            require(
+                len(archive.namelist()) == len(set(archive.namelist())), "duplicate wheel member"
+            )
             for name in archive.namelist():
                 if name.endswith("/"):
                     continue
@@ -74,11 +77,18 @@ def audit(path: Path, root: Path = ROOT) -> dict:
     else:
         with tarfile.open(path) as archive:
             members = {}
+            prefix = path.name.removesuffix(".tar.gz")
             for member in archive.getmembers():
+                require(
+                    member.name == prefix or member.name.startswith(prefix + "/"),
+                    f"invalid source archive root: {member.name}",
+                )
                 if member.isdir():
+                    require(".." not in Path(member.name).parts, "invalid source directory")
                     continue
                 require(member.isfile(), f"nonregular archive member: {member.name}")
                 _, separator, name = member.name.partition("/")
+                require(name not in members, f"duplicate sdist member: {name}")
                 require(
                     separator and name in sources | METADATA_FILES,
                     f"unapproved sdist member: {name}",

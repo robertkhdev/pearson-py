@@ -3,16 +3,100 @@ Type III Pearson distribution (Gamma family).
 """
 
 import math
+from fractions import Fraction
 from typing import Any, ClassVar
 
 import numpy as np
+from scipy.special import gammaln
 from scipy.stats import gamma
-from scipy.stats import gamma as _log_reference
 
 from ..core._factory import PearsonType
 from ._base import BasePearsonSpec
+from ._density import log_ratio_minus_delta, stirling_residual
+from ._log_tails import one_sided_log_tail
 
 __all__ = ["Type3GammaSpec"]
+
+
+def _large_gamma_logpdf(x, k, loc, theta):
+    """Stirling form at large shape, retaining small displacements from the mean."""
+    # Compute the center before subtracting it from x. In particular the
+    # floating-point product k*theta can have already lost the displacement.
+    mean_offset = Fraction(k) * Fraction(theta)
+    center = Fraction(loc) + mean_offset
+    x = np.asarray(x, dtype=float)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        if abs(center) > np.finfo(float).max or not math.isfinite(k * theta):
+            # The center can be beyond the float range for finite parameters.
+            # Scale the whole displacement before rounding to float64.
+            r = np.vectorize(
+                lambda v: float((Fraction(v) - center) / mean_offset) if math.isfinite(v) else v,
+                otypes=[float],
+            )(x)
+        else:
+            rounded = float(center)
+            # A rounding unit of the mean may span a significant fraction
+            # of the standard deviation. Retain the residual separately.
+            residual = float(center - Fraction(rounded))
+            r = ((x - rounded) - residual) / (k * theta)
+        log_ratio = np.where(r < -0.5, np.log(x - loc) - math.log(theta) - math.log(k), np.log1p(r))
+        deviance = log_ratio_minus_delta(r, log_ratio)
+        correction = stirling_residual(k)
+        log_density = (
+            k * deviance
+            - log_ratio
+            - 0.5 * (math.log(2 * math.pi) + math.log(k))
+            - math.log(theta)
+            - correction
+        )
+        return np.where((x <= loc) | np.isposinf(x), -np.inf, log_density)
+
+
+def gamma_density(x, k, loc, theta, *, logarithmic=False):
+    """Physical density for both explicit and moment-based constructors."""
+    method = gamma.logpdf if logarithmic else gamma.pdf
+    if np.ndim(k) == np.ndim(loc) == np.ndim(theta) == 0:
+        if k >= 1024 and theta > 0 and np.isfinite([k, loc, theta]).all():
+            value = _large_gamma_logpdf(x, float(k), float(loc), float(theta))
+            with np.errstate(over="ignore"):
+                return (value if logarithmic else np.exp(value))[()]
+    elif np.any(np.asarray(k) >= 1024):
+        return np.vectorize(
+            lambda v, a, shift, w: gamma_density(v, a, shift, w, logarithmic=logarithmic),
+            otypes=[float],
+        )(x, k, loc, theta)
+    # A negative displacement can divide to -0, where a singular density
+    # would be evaluated as though x were exactly on the support.
+    with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
+        result = method(x, k, loc=loc, scale=theta)
+        gap = np.asarray(x, dtype=float) - loc
+        tiny = (
+            (gap != 0)
+            & (np.abs(gap / theta) < np.finfo(float).tiny)
+            & (np.asarray(k) > 0)
+            & (np.asarray(theta) > 0)
+        )
+        if not np.any(tiny):
+            return result
+        log_density = (
+            (np.asarray(k) - 1) * (np.log(gap) - np.log(theta)) - gammaln(k) - np.log(theta)
+        )
+        limit = np.where(gap < 0, -np.inf, log_density)
+        return np.where(tiny, limit if logarithmic else np.exp(limit), result)[()]
+
+
+def gamma_probability(x, k, loc, theta, *, survival=False):
+    """Preserve small physical gaps even if division by the scale loses them."""
+    method = gamma.sf if survival else gamma.cdf
+    with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
+        result = method(x, k, loc=loc, scale=theta)
+        gap = np.asarray(x, dtype=float) - loc
+        tiny = (gap > 0) & (gap / theta < np.finfo(float).tiny) & (np.asarray(theta) > 0)
+        if not np.any(tiny):
+            return result
+        log_mass = np.asarray(k) * (np.log(gap) - np.log(theta)) - gammaln(np.asarray(k) + 1)
+        mass = -np.expm1(log_mass) if survival else np.exp(log_mass)
+        return np.where(tiny & (np.asarray(k) > 0), mass, result)[()]
 
 
 class Type3GammaSpec(BasePearsonSpec):
@@ -20,6 +104,7 @@ class Type3GammaSpec(BasePearsonSpec):
 
     kind: ClassVar[PearsonType] = PearsonType.III
     scipy_shapes: ClassVar[tuple[str, ...]] = ("k",)
+    scipy_scale_param: ClassVar[str] = "theta"
     parameters: ClassVar[tuple[dict[str, Any], ...]] = (
         {"name": "k", "constraint": "positive", "finite": True, "default": 2.0},
         {"name": "theta", "constraint": "positive", "finite": True, "default": 1.0},
@@ -51,19 +136,19 @@ class Type3GammaSpec(BasePearsonSpec):
 
     def pdf(self, x: float) -> float:
         """Probability density function."""
-        return float(gamma.pdf(x, a=self.k, loc=self.loc, scale=self.theta))
+        return float(gamma_density(x, self.k, self.loc, self.theta))
 
     def pdf_vec(self, x):
         """Vectorized probability density function."""
-        return gamma.pdf(x, a=self.k, loc=self.loc, scale=self.theta)
+        return gamma_density(x, self.k, self.loc, self.theta)
 
     def cdf(self, x: float) -> float:
         """Cumulative distribution function."""
-        return float(gamma.cdf(x, a=self.k, loc=self.loc, scale=self.theta))
+        return float(self.cdf_vec(x))
 
     def cdf_vec(self, x):
         """Vectorized cumulative distribution function."""
-        return gamma.cdf(x, a=self.k, loc=self.loc, scale=self.theta)
+        return gamma_probability(x, self.k, self.loc, self.theta)
 
     def ppf(self, q: float) -> float:
         """Percent point function (inverse CDF)."""
@@ -75,19 +160,19 @@ class Type3GammaSpec(BasePearsonSpec):
 
     def logpdf(self, x: float) -> float:
         """Log probability density function."""
-        return float(gamma.logpdf(x, a=self.k, loc=self.loc, scale=self.theta))
+        return float(gamma_density(x, self.k, self.loc, self.theta, logarithmic=True))
 
     def logpdf_vec(self, x):
         """Vectorized log probability density function."""
-        return gamma.logpdf(x, a=self.k, loc=self.loc, scale=self.theta)
+        return gamma_density(x, self.k, self.loc, self.theta, logarithmic=True)
 
     def sf(self, x: float) -> float:
         """Survival function."""
-        return float(gamma.sf(x, a=self.k, loc=self.loc, scale=self.theta))
+        return float(self.sf_vec(x))
 
     def sf_vec(self, x):
         """Vectorized survival function."""
-        return gamma.sf(x, a=self.k, loc=self.loc, scale=self.theta)
+        return gamma_probability(x, self.k, self.loc, self.theta, survival=True)
 
     def isf(self, q: float) -> float:
         """Inverse survival function."""
@@ -109,11 +194,17 @@ class Type3GammaSpec(BasePearsonSpec):
 
     def logcdf(self, x):
         """Evaluate logcdf directly in log space."""
-        return float(_log_reference.logcdf(x, self.k, loc=self.loc, scale=self.theta))
+        return float(self.logcdf_vec(x))
+
+    def logcdf_vec(self, x):
+        return one_sided_log_tail(x, (self.k,), self.loc, self.theta, survival=False)
 
     def logsf(self, x):
         """Evaluate logsf directly in log space."""
-        return float(_log_reference.logsf(x, self.k, loc=self.loc, scale=self.theta))
+        return float(self.logsf_vec(x))
+
+    def logsf_vec(self, x):
+        return one_sided_log_tail(x, (self.k,), self.loc, self.theta, survival=True)
 
     def mean(self) -> float:
         """Mean of the distribution."""

@@ -7,10 +7,12 @@ from typing import Any, ClassVar
 import numpy as np
 from scipy import stats
 
+from ..core._classify import DEFAULT_TOLERANCE
 from ..core._factory import PearsonType
 from ._base import BasePearsonSpec
 from ._beta_numerics import (
     map_standardized_beta_quantile_to_support,
+    physical_beta_density,
     physical_beta_isf,
     physical_beta_probability,
     stable_beta_ppf_standardized,
@@ -24,12 +26,12 @@ class Type8Spec(BasePearsonSpec):
     """
     Pearson Type VIII distribution specification.
 
-    This is a U-shaped distribution with density infinite at the bounds.
+    The density is infinite at the bounds for m < 1 and uniform at m = 1.
 
     Parameters
     ----------
     m : float
-        Shape parameter (0 < m < 1)
+        Shape parameter (0 < m <= 1, uniform at m = 1)
     a : float
         Half-width parameter (a > 0), support is [-a, a]
     """
@@ -39,7 +41,7 @@ class Type8Spec(BasePearsonSpec):
     # Half-width 'a' maps to the SciPy scale parameter rather than a shape.
     scipy_scale_param: ClassVar[str] = "a"
     parameters: ClassVar[tuple[dict[str, Any], ...]] = (
-        {"name": "m", "constraint": "positive", "finite": True, "default": 0.5},
+        {"name": "m", "constraint": "0 < m <= 1", "finite": True, "default": 0.5},
         {"name": "a", "constraint": "positive", "finite": True, "default": 1.0},
     )
 
@@ -50,17 +52,14 @@ class Type8Spec(BasePearsonSpec):
         Parameters
         ----------
         m : float, optional
-            Shape parameter (0 < m < 1), default 0.5
+            Shape parameter (0 < m <= 1, uniform at m = 1), default 0.5
         a : float, optional
             Half-width parameter, default 1.0
         """
-        if m <= 0 or m > 1.0 + 1e-12:
+        if m <= 0 or m > 1.0:
             raise ValueError("Shape parameter 'm' must be in (0, 1]")
         if a <= 0:
             raise ValueError("Half-width parameter 'a' must be positive")
-
-        if abs(m - 1.0) <= 1e-12:
-            m = 1.0
 
         super().__init__(m=m, a=a)
         self.m = m
@@ -76,16 +75,15 @@ class Type8Spec(BasePearsonSpec):
 
     def pdf(self, x: float) -> float:
         """Probability density function."""
-        if abs(x) >= self.a:
-            return 0.0
-
-        z = (x + self.a) / (2 * self.a)
-        return float(stats.beta.pdf(z, self.m, self.m) / (2 * self.a))
+        return float(
+            physical_beta_density(self.m, self.m, x, -self.a, 2 * self.a, self.a, logarithmic=False)
+        )
 
     def pdf_vec(self, x):
         """Vectorized probability density function."""
-        z = (x + self.a) / (2 * self.a)
-        return stats.beta.pdf(z, self.m, self.m) / (2 * self.a)
+        return physical_beta_density(
+            self.m, self.m, x, -self.a, 2 * self.a, self.a, logarithmic=False
+        )
 
     def cdf(self, x: float) -> float:
         """Evaluate the physical cumulative probability stably."""
@@ -125,15 +123,15 @@ class Type8Spec(BasePearsonSpec):
 
     def logpdf(self, x: float) -> float:
         """Log probability density function."""
-        if abs(x) >= self.a:
-            return float("-inf")
-        z = (x + self.a) / (2 * self.a)
-        return float(stats.beta.logpdf(z, self.m, self.m) - np.log(2 * self.a))
+        return float(
+            physical_beta_density(self.m, self.m, x, -self.a, 2 * self.a, self.a, logarithmic=True)
+        )
 
     def logpdf_vec(self, x):
         """Vectorized log probability density function."""
-        z = (x + self.a) / (2 * self.a)
-        return stats.beta.logpdf(z, self.m, self.m) - np.log(2 * self.a)
+        return physical_beta_density(
+            self.m, self.m, x, -self.a, 2 * self.a, self.a, logarithmic=True
+        )
 
     def sf(self, x: float) -> float:
         """Evaluate the physical survival probability stably."""
@@ -188,7 +186,7 @@ class Type8Spec(BasePearsonSpec):
 
     def var(self) -> float:
         """Variance of the distribution."""
-        return self.a**2 / (2 * self.m + 1)
+        return self.a * (self.a / (2 * self.m + 1))
 
     def skew(self) -> float:
         """Skewness of the distribution."""
@@ -211,14 +209,14 @@ class Type8Spec(BasePearsonSpec):
         Type VIII is symmetric (skew = 0) with kurtosis in (1, 1.8],
         where the boundary at 1.8 is the uniform distribution.
         """
-        if abs(skew) > 1e-6:
+        if abs(skew) > DEFAULT_TOLERANCE:
             raise ValueError("Type VIII requires zero skewness (symmetric)")
-        if kurt > 1.8 + 1e-6:
+        if kurt > 1.8 + DEFAULT_TOLERANCE:
             raise ValueError("Type VIII requires kurtosis <= 1.8")
         if kurt <= 1.0:
             raise ValueError("Type VIII requires kurtosis > 1.0")
 
-        if abs(kurt - 1.8) <= 1e-6:
+        if kurt >= 1.8 - DEFAULT_TOLERANCE:
             m = 1.0
         else:
             m = 3.0 * (1.0 - kurt) / (2.0 * (kurt - 3.0))
@@ -226,6 +224,6 @@ class Type8Spec(BasePearsonSpec):
         # a from variance
         # var = a^2 / (2m+1)
         # a = sqrt(var * (2m+1))
-        a = np.sqrt(var * (2.0 * m + 1.0))
+        a = np.sqrt(var) * np.sqrt(2.0 * m + 1.0)
 
         return cls(m=m, a=a)

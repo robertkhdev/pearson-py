@@ -40,8 +40,8 @@ assert excess_kurtosis + 3.0 == 3.0  # Pearson kurtosis
 
 `moment(n)` means the raw moment E[X**n], not a standardized or central moment.
 Variance is not the second raw moment unless the mean is zero. Skewness sign
-controls tail orientation; supported one-sided negative-skew moment constructions
-are reflected around the requested mean.
+controls tail orientation. For a one-sided law with negative skewness the
+library negates a right-tailed law constructed with the opposite mean.
 
 ## Pearson distribution types
 
@@ -60,31 +60,45 @@ lomax = get_dist(PearsonType.XI, m=5.0, b=7.0, loc=3.0)
 assert np.isclose(lomax.mean(), 4.75)
 ```
 
-The taxonomy includes overlapping beta parameterizations and historical extension
-names. Distribution support and density behavior are the contract; see
-[the API parameter table](API_REFERENCE.md#explicit-family-parameters).
+The [family definitions](RESEARCH_METHODS.md#family-definitions) show
+which labels represent overlapping laws. For example, an explicit Type IX
+can return as Type I when reconstructed from four moments.
 
 ## Fit observed data
 
-Use `fit(data, method="MM")` for ordinary method of moments. Empirical moments
-are uncertain and family classification can change near a boundary. Inspect the
-fit against data and validate the probabilities used by your application.
+A distribution can match all four targets while assigning zero probability
+to a region containing some observations. Before using the fit for prediction
+or likelihood calculations, compare the sample with the returned support.
 
 ```python
 import numpy as np
-from pearson_py import fit
+from pearson_py import fit_with_diagnostics
 
-rng = np.random.default_rng(42)
-data = rng.gamma(shape=4.0, scale=1.5, size=1000)
-dist = fit(data, method="MM")
-print(dist.kind.name, dist.stats(moments="mvsk"))
-assert np.isfinite(dist.ppf(0.95))
+data = np.random.default_rng(42).uniform(size=100)
+law, report = fit_with_diagnostics(data)
+print(report.kind.name, report.support)
+print("below and above support", report.n_below, report.n_above)
+print("fitted minus sample", report.residuals)
+lo, hi = report.support
+outside = (data < lo) | (data > hi)
+assert report.n_outside == np.count_nonzero(outside) == 4
+assert np.all(law.pdf(data[outside]) == 0)
 ```
 
-`LMOM` currently calls the MM fallback and provides no extra outlier resistance.
-`MLE` is unavailable and raises `UnsupportedTypeError`. Neither is a recovery
-strategy for invalid data. Remove nonfinite observations only when justified by
-the data source; do not discard outliers merely to force a fit.
+The fitted Type I upper endpoint is about 0.956. Four observations exceed
+it even though the moment residuals are close to zero. The fit uses all
+100 values. Investigate whether the family and estimation method suit the
+application before using this law. A `bounds` check verifies endpoints
+without expanding support to cover the sample.
+
+The default `convention="sample"` uses variance divisor n−1. Use
+`convention="empirical"` for divisor n. Both use ordinary empirical shape
+ratios and report Pearson kurtosis. The law's `stats("k")` returns excess
+kurtosis. See the [fit record](API_REFERENCE.md#fit-diagnostics) and
+[bootstrap example](TUTORIALS.md#bootstrap-family-selection).
+For a specified family use [MLE or LMOM](ESTIMATION.md). In those fits
+`bounds` fixes the support and `info.parameters` records the estimates.
+Use the estimator-specific support rules before interpreting a fitted law.
 
 ## Numerical accuracy and performance
 
@@ -103,8 +117,14 @@ x = normal.isf(1e-20)
 np.testing.assert_allclose(normal.sf(x), 1e-20, rtol=1e-12)
 ```
 
-Type IV CDF/quantile evaluation uses numerical integration and checked inversion;
-batches and sampling inherit that cost. Shapes with overflowing coordinate power
+For repeated evaluations at fixed parameters, pass a NumPy array to the
+frozen law. This allows one call to the underlying array implementation
+where available. Varying shapes can require per-element evaluation.
+Bounded beta laws retain individual checks for difficult tails and inverse
+results that fail the probability tolerance.
+
+Type IV CDF/quantile evaluation uses numerical integration and checked inversion.
+Batches and sampling inherit that cost. Shapes with overflowing coordinate power
 or unresolved coordinate width are rejected. Unreliable quadrature raises, and
 quantiles outside the physical float64 range emit a warning and return infinity. Finite beta support may have no
 representable float matching an extreme requested probability. Precision

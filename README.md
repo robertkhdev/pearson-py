@@ -5,7 +5,9 @@ consistent SciPy frozen-distribution interface.
 
 ## Install from source
 
-From [robertkhdev/pearson-py](https://github.com/robertkhdev/pearson-py) or an extracted source distribution:
+For the 0.2.0b2 candidate, start in its extracted source distribution.
+The [repository](https://github.com/robertkhdev/pearson-py) may be at a
+different revision.
 
 ```bash
 python -m venv .venv
@@ -52,12 +54,38 @@ assert normal.moment(4) == 3.0
 - Bounded beta endpoint quantiles may exceed float64 support resolution and
   emit explicit precision warnings. Near-divergent high moments require
   independent convergence evidence.
-- `fit(..., method="MM")` uses ordinary method of moments. MLE raises
-  `UnsupportedTypeError`; `LMOM` currently uses the same MM fallback.
+- `fit` selects a family by ordinary moments by default. Its variance uses
+  divisor n−1. Select `convention="empirical"` for divisor n.
+- [Maximum likelihood and L-moment estimation](docs/ESTIMATION.md) support
+  nine specified families. Use `family=PearsonType.…` and supply known
+  endpoints where required. The estimator study reports inadmissible fits
+  and support exclusions alongside parameter errors.
+- [`fit_with_diagnostics`](docs/USER_GUIDE.md#fit-observed-data) reports
+  the family, estimator-specific diagnostics and counts outside the fitted support.
+  A moment fit can exclude observations even when it matches all four targets.
 
 This beta is intended for research with validation appropriate to the application.
 The [numerical validation guide](docs/NUMERICAL_VALIDATION.md) gives the accuracy
 targets, reference formulas, and known limits for extreme parameters.
+The [methods and taxonomy](docs/RESEARCH_METHODS.md) explain the equations,
+family selection and support conventions. The
+[December 28 error tables](docs/ACCURACY_0.2.0b2_2026-12-28.md) report
+the errors measured on the 104-case grid for two dependency sets.
+The [installed-package procedure](docs/NUMERICAL_VALIDATION.md#reproducing-an-installed-build)
+repeats both the numerical grid and the matched estimation study.
+
+## Citing the software
+
+The [citation file](CITATION.cff) gives the project credit and repository.
+Include the archive SHA-256 or exact revision alongside the version.
+
+> Robert. *pearson-py: Pearson Distribution System*. Version 0.2.0b2
+> (software candidate). [Source repository](https://github.com/robertkhdev/pearson-py).
+
+Append the identifier of the build you used. For an analysis, also record
+Python, NumPy and SciPy versions, the family and parameterization, moment
+convention and random generator and seed when applicable. Preserve the raw
+validation report and any additional checks on your working range.
 
 ## Documentation and development
 

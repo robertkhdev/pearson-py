@@ -9,7 +9,7 @@ import pytest
 
 from pearson_py.tests.high_precision_oracles import HIGH_PRECISION_CASES, HighPrecisionOracleCase
 from pearson_py.tests.pdf_moment_helpers import pearson_stats
-from pearson_py.types._beta_numerics import BetaQuantilePrecisionWarning, beta_ppf_warning_threshold
+from pearson_py.types._beta_numerics import BetaQuantilePrecisionWarning
 
 pytestmark = [pytest.mark.reference, pytest.mark.numerical]
 
@@ -21,8 +21,7 @@ MOMENT_ATOLS = {
 }
 
 
-def _cdf_atol(case: HighPrecisionOracleCase) -> float:
-    return 1.0e-5 if case.pearson_type == "IV" else 1.0e-8
+CDF_ATOL = 2e-10
 
 
 @pytest.mark.parametrize("case", HIGH_PRECISION_CASES, ids=lambda case: case.name)
@@ -31,10 +30,10 @@ def test_high_precision_oracle_moments_match_public_stats(case: HighPrecisionOra
     expected = tuple(float(value) for value in case.moments)
     actual = tuple(float(value) for value in pearson_stats(dist))
 
-    assert actual[0] == pytest.approx(expected[0], abs=MOMENT_ATOLS["mean"])
-    assert actual[1] == pytest.approx(expected[1], abs=MOMENT_ATOLS["var"])
-    assert actual[2] == pytest.approx(expected[2], abs=MOMENT_ATOLS["skew"])
-    assert actual[3] == pytest.approx(expected[3], abs=MOMENT_ATOLS["kurt"])
+    assert actual[0] == pytest.approx(expected[0], rel=0, abs=MOMENT_ATOLS["mean"])
+    assert actual[1] == pytest.approx(expected[1], rel=0, abs=MOMENT_ATOLS["var"])
+    assert actual[2] == pytest.approx(expected[2], rel=0, abs=MOMENT_ATOLS["skew"])
+    assert actual[3] == pytest.approx(expected[3], rel=0, abs=MOMENT_ATOLS["kurt"])
 
 
 @pytest.mark.parametrize("case", HIGH_PRECISION_CASES, ids=lambda case: case.name)
@@ -45,7 +44,7 @@ def test_high_precision_oracle_pdf_and_cdf_values_match_public_methods(
 
     for x in case.cdf_points:
         assert float(dist.pdf(x)) == pytest.approx(float(case.pdf(x)), abs=1.0e-8), (case.name, x)
-        assert float(dist.cdf(x)) == pytest.approx(float(case.cdf(x)), abs=_cdf_atol(case)), (
+        assert float(dist.cdf(x)) == pytest.approx(float(case.cdf(x)), rel=0, abs=CDF_ATOL), (
             case.name,
             x,
         )
@@ -70,12 +69,18 @@ def test_high_precision_oracle_ppf_cdf_roundtrips_are_documented(
             if issubclass(warning.category, BetaQuantilePrecisionWarning)
         ]
 
-        if roundtrip_error <= max(_cdf_atol(case), beta_ppf_warning_threshold(q)):
+        if roundtrip_error <= CDF_ATOL:
             assert not precision_warnings or "float64_resolution" in str(
                 precision_warnings[-1].message
             )
             continue
 
+        # A warning alone is insufficient. The oracle must bracket q on
+        # adjacent floats and the returned value must be the closer one.
+        neighbor = float(np.nextafter(x, np.inf if oracle_q < q else -np.inf))
+        other = float(case.cdf(neighbor))
+        assert min(other, oracle_q) <= q <= max(other, oracle_q), (case.name, q)
+        assert roundtrip_error <= abs(other - q) + 2e-15, (case.name, q)
         assert precision_warnings, (case.name, q, roundtrip_error)
         assert "float64_resolution=" in str(precision_warnings[-1].message)
 
@@ -93,14 +98,4 @@ def test_high_precision_oracle_endpoint_adjacent_cdf_values(case: HighPrecisionO
         oracle_cdf = float(case.cdf(float(x)))
         error = abs(public_cdf - oracle_cdf)
 
-        if error <= _cdf_atol(case):
-            continue
-
-        # Documented escape hatch for the singular-beta-endpoint families:
-        # Types I/VIII/IX/XII can have integrable pole densities at the
-        # support endpoints, where the CDF at nextafter(endpoint) changes by
-        # more than float64 x-resolution can represent, so the public CDF is
-        # precision-limited there. 1e-2 is the documented bound; see
-        # docs/NUMERICAL_VALIDATION.md (Endpoint Quantiles).
-        assert case.pearson_type in {"I", "VIII", "IX", "XII"}
-        assert error <= 1.0e-2
+        assert error <= CDF_ATOL, (case.name, x, error)

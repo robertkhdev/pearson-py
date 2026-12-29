@@ -5,8 +5,8 @@ This module contains the SciPy-compatible distribution classes
 generated from the Pearson specification classes.
 """
 
-# Import and create distribution classes using build_distribution
-from .core._factory import build_distribution
+# Import and create distribution classes using build_generator
+from .core._factory import build_generator
 from .types.type0_normal import Type0NormalSpec
 from .types.type1_beta import Type1BetaSpec
 from .types.type2_symmetric_beta import Type2SymmetricBetaSpec
@@ -22,19 +22,19 @@ from .types.type11_pareto import Type11Spec
 from .types.type12_betalogistic import Type12Spec
 
 # Create the actual distribution classes
-Normal = build_distribution(Type0NormalSpec)
-TypeI = build_distribution(Type1BetaSpec)
-TypeII = build_distribution(Type2SymmetricBetaSpec)
-TypeIII = build_distribution(Type3GammaSpec)
-TypeIV = build_distribution(Type4Spec)
-TypeV = build_distribution(Type5Spec)
-TypeVI = build_distribution(Type6Spec)
-TypeVII = build_distribution(Type7StudentTSpec)
-TypeVIII = build_distribution(Type8Spec)
-TypeIX = build_distribution(Type9Spec)
-TypeX = build_distribution(Type10Spec)
-TypeXI = build_distribution(Type11Spec)
-TypeXII = build_distribution(Type12Spec)
+Normal = build_generator(Type0NormalSpec)
+TypeI = build_generator(Type1BetaSpec)
+TypeII = build_generator(Type2SymmetricBetaSpec)
+TypeIII = build_generator(Type3GammaSpec)
+TypeIV = build_generator(Type4Spec)
+TypeV = build_generator(Type5Spec)
+TypeVI = build_generator(Type6Spec)
+TypeVII = build_generator(Type7StudentTSpec)
+TypeVIII = build_generator(Type8Spec)
+TypeIX = build_generator(Type9Spec)
+TypeX = build_generator(Type10Spec)
+TypeXI = build_generator(Type11Spec)
+TypeXII = build_generator(Type12Spec)
 
 __all__ = [
     "Normal",

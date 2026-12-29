@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ from hypothesis import strategies as st
 from pearson_py.api import classify_type, from_moments
 from pearson_py.core._factory import PearsonType
 from pearson_py.exceptions import MomentDomainError
+from pearson_py.types._beta_numerics import BetaQuantilePrecisionWarning
 
 pytestmark = [pytest.mark.property, pytest.mark.numerical]
 
@@ -178,8 +180,22 @@ class TestConstructibleMomentProperties:
     def test_mid_quantile_roundtrip_is_tight_for_constructible_domains(self, moments):
         dist = _distribution_from_constructible(moments)
         q = np.array([0.2, 0.5, 0.8])
-        x = np.asarray(dist.ppf(q), dtype=float)
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            x = np.asarray(dist.ppf(q), dtype=float)
         assume(np.all(np.isfinite(x)))
+        for warning in captured:
+            assert issubclass(warning.category, BetaQuantilePrecisionWarning)
+            assert "probability_bracket=" in str(warning.message)
+        if captured:
+            # A precision warning requires a specific gap in the CDF.
+            actual = dist.cdf(x)
+            idx = abs(actual - q) > 1e-10
+            assert np.any(idx)
+            neighbor = np.nextafter(x[idx], np.where(actual[idx] < q[idx], np.inf, -np.inf))
+            other = dist.cdf(neighbor)
+            assert np.all((actual[idx] - q[idx]) * (other - q[idx]) <= 0)
+            assert np.all(abs(actual[idx] - q[idx]) <= abs(other - q[idx]) + 2e-15)
 
         assert np.allclose(dist.cdf(x), q, atol=1.0e-6, rtol=1.0e-6)
         assert np.allclose(dist.sf(x) + dist.cdf(x), 1.0, atol=1.0e-10)

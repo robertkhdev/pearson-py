@@ -32,6 +32,7 @@ class Type5Spec(BasePearsonSpec):
 
     kind: ClassVar[PearsonType] = PearsonType.V
     scipy_shapes: ClassVar[tuple[str, ...]] = ("m",)
+    scipy_scale_param: ClassVar[str] = "beta"
     parameters: ClassVar[tuple[dict[str, Any], ...]] = (
         {"name": "m", "constraint": "positive", "finite": True, "default": 5.0},
         {"name": "beta", "constraint": "positive", "finite": True, "default": 1.0},
@@ -121,11 +122,17 @@ class Type5Spec(BasePearsonSpec):
 
     def logcdf(self, x):
         """Evaluate logcdf directly in log space."""
-        return float(_log_reference.logcdf(x, self.m, loc=self.loc, scale=self.beta))
+        return float(self.logcdf_vec(x))
+
+    def logcdf_vec(self, x):
+        return _log_reference.logcdf(x, self.m, loc=self.loc, scale=self.beta)
 
     def logsf(self, x):
         """Evaluate logsf directly in log space."""
-        return float(_log_reference.logsf(x, self.m, loc=self.loc, scale=self.beta))
+        return float(self.logsf_vec(x))
+
+    def logsf_vec(self, x):
+        return _log_reference.logsf(x, self.m, loc=self.loc, scale=self.beta)
 
     def mean(self) -> float:
         """Mean of the distribution."""

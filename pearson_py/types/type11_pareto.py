@@ -2,6 +2,7 @@
 Pearson Type XI distribution (Pareto tail, infinite kurtosis).
 """
 
+import math
 from typing import Any, ClassVar
 
 import numpy as np
@@ -67,15 +68,19 @@ class Type11Spec(BasePearsonSpec):
         if x < self.loc:
             return 0.0
 
-        # Type XI is equivalent to Lomax(c=m, scale=b, loc=loc)
-        # PDF: (m/b) * (1 + (x-loc)/b)^(-m-1)
+        # log1p preserves the decay even when 1 + z rounds to 1.
         z = (x - self.loc) / self.b
-        return float((self.m / self.b) * (1.0 + z) ** (-self.m - 1))
+        return float(np.exp(math.log(self.m) - math.log(self.b) - (self.m + 1) * math.log1p(z)))
 
     def pdf_vec(self, x: np.ndarray) -> np.ndarray:
         """Vectorized probability density function."""
-        # Use scipy.stats.lomax(c=m, loc=loc, scale=b)
-        return stats.lomax.pdf(x, self.m, loc=self.loc, scale=self.b)
+        # A positive power in the denominator can overflow before division.
+        z = (np.asarray(x, dtype=float) - self.loc) / self.b
+        with np.errstate(over="ignore", under="ignore"):
+            log_pdf = (
+                math.log(self.m) - math.log(self.b) - (self.m + 1) * np.log1p(np.maximum(z, 0))
+            )
+            return np.where(z < 0, 0.0, np.exp(log_pdf))
 
     def cdf(self, x: float) -> float:
         """Cumulative distribution function."""
@@ -95,23 +100,38 @@ class Type11Spec(BasePearsonSpec):
 
     def logpdf(self, x):
         """Evaluate logpdf directly in log space."""
-        return float(_log_reference.logpdf(x, self.m, loc=self.loc, scale=self.b))
+        return float(self.logpdf_vec(x))
+
+    def logpdf_vec(self, x):
+        return _log_reference.logpdf(x, self.m, loc=self.loc, scale=self.b)
 
     def logcdf(self, x):
         """Evaluate logcdf directly in log space."""
-        return float(_log_reference.logcdf(x, self.m, loc=self.loc, scale=self.b))
+        return float(self.logcdf_vec(x))
+
+    def logcdf_vec(self, x):
+        return _log_reference.logcdf(x, self.m, loc=self.loc, scale=self.b)
 
     def logsf(self, x):
         """Evaluate logsf directly in log space."""
-        return float(_log_reference.logsf(x, self.m, loc=self.loc, scale=self.b))
+        return float(self.logsf_vec(x))
+
+    def logsf_vec(self, x):
+        return _log_reference.logsf(x, self.m, loc=self.loc, scale=self.b)
 
     def sf(self, x):
         """Stable Lomax sf."""
-        return float(_log_reference.sf(x, self.m, loc=self.loc, scale=self.b))
+        return float(self.sf_vec(x))
+
+    def sf_vec(self, x):
+        return _log_reference.sf(x, self.m, loc=self.loc, scale=self.b)
 
     def isf(self, x):
         """Stable Lomax isf."""
-        return float(_log_reference.isf(x, self.m, loc=self.loc, scale=self.b))
+        return float(self.isf_vec(x))
+
+    def isf_vec(self, x):
+        return _log_reference.isf(x, self.m, loc=self.loc, scale=self.b)
 
     def entropy(self):
         """Stable Lomax entropy."""

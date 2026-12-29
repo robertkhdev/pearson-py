@@ -34,9 +34,48 @@ assert np.all(np.isfinite(dist.ppf([0.05, 0.5, 0.95])))
 Inspect a Q-Q plot or empirical CDF and assess the probabilities that matter for
 the application. Matching sample moments alone does not establish tail fit.
 The notebook [quickstart_guide.ipynb](examples/quickstart_guide.ipynb) includes
-optional plotting. Method-of-moments uncertainty and classification sensitivity
-should be assessed using a study suited to the data; no alternative estimator
-is implemented by selecting `LMOM` or `MLE`.
+optional plotting. See the [estimator guide](ESTIMATION.md) for an example
+comparing MLE and LMOM on the same bounded observations.
+
+## Bootstrap family selection
+
+A family label can change when the sample changes. This example treats
+the 100 synthetic observations as independent and resamples them with
+replacement. It records every attempted fit, including failures.
+
+```python
+from collections import Counter
+
+import numpy as np
+from pearson_py import PearsonError, fit
+
+data = np.random.default_rng(42).gamma(4, 1.5, size=100)
+original = fit(data).kind.name
+rng = np.random.default_rng(235)
+families, failures = Counter(), Counter()
+replicates = 200
+for _ in range(replicates):
+    draw = rng.choice(data, size=data.size, replace=True)
+    try:
+        law = fit(draw)
+    except PearsonError as error:
+        failures[type(error).__name__] += 1
+    else:
+        families[law.kind.name] += 1
+
+successful = sum(families.values())
+assert successful + sum(failures.values()) == replicates
+changed = successful - families[original]
+print("original family", original)
+print("family counts", families, "failed fits", failures)
+print("changed family", changed, "of", successful, "successful fits")
+```
+
+The original fit selected Type I. In the local example 32 of 200 resamples
+changed family and all fits succeeded. This fraction describes sensitivity
+to resampling these observations. It gives no probability that a family is
+the true generating model. Dependent observations need a resampling scheme
+that preserves their dependence.
 
 ## Explicit parameters and an independent reference
 
@@ -71,10 +110,31 @@ alone can pass when both methods share the same error.
 
 ## Benchmarks
 
-Run `python docs/examples/benchmark_runner.py --size 1000` from an installed
-source checkout, or the Type IV benchmark for its reference comparison. Timings
-include environment metadata, and failed calculations are reported as failures
-instead of being dropped from the sample.
+From a source checkout with the library installed, run
 
-Benchmark output is computed from independently authored Python inputs and
-references. Run the script in your environment to measure timing and accuracy.
+```sh
+python docs/examples/benchmark_runner.py --size 4096 --iv-size 32 \
+    --repeats 5 --scalar-loops 20 --output timings.json
+```
+
+Add `--case III --case III_reflected` to focus on gamma and reflected gamma.
+The full run covers 13 families plus the reflection. It times construction
+separately from calls on a frozen distribution. Each available constructor
+gets the same scalar and array inputs for `pdf`, `logpdf`, `cdf`, `sf`,
+`logcdf`, `logsf`, `ppf` and `isf`. Type IV uses at most 32 points here
+because its numerical integration and inversion are expensive.
+
+The JSON includes per-call times in nanoseconds for every repeat, their
+median and the largest observed absolute error. One checked warm-up precedes
+each measurement. Each repeat times one construction, one array call or the
+specified number of scalar calls. Checks run outside the timer on the warm-up
+and the last result of each repeat. A failure is recorded and gives the
+command a nonzero exit status.
+
+For a comparison, run the same script in each environment. Verify the driver
+hash, dependencies, settings and grid hashes. Match rows by case, constructor,
+operation, mode and size. Divide the earlier median by the later median to
+compare elapsed time. Keep failed rows visible and exclude them from ratios.
+Use the runtime hashes to identify the actual code imported in each run.
+These measurements describe warm calls on the chosen machine and inputs.
+See the [accuracy checks](NUMERICAL_VALIDATION.md#benchmark-checks).

@@ -10,6 +10,7 @@ from scipy.stats import t
 from scipy.stats import t as _log_reference
 
 from ..core._factory import PearsonType
+from ..exceptions import PrecisionError
 from ._base import BasePearsonSpec
 
 __all__ = ["Type7StudentTSpec"]
@@ -109,11 +110,17 @@ class Type7StudentTSpec(BasePearsonSpec):
 
     def logcdf(self, x):
         """Evaluate logcdf directly in log space."""
-        return float(_log_reference.logcdf(x, self.nu, loc=self.loc, scale=self.scale))
+        return float(self.logcdf_vec(x))
+
+    def logcdf_vec(self, x):
+        return _log_reference.logcdf(x, self.nu, loc=self.loc, scale=self.scale)
 
     def logsf(self, x):
         """Evaluate logsf directly in log space."""
-        return float(_log_reference.logsf(x, self.nu, loc=self.loc, scale=self.scale))
+        return float(self.logsf_vec(x))
+
+    def logsf_vec(self, x):
+        return _log_reference.logsf(x, self.nu, loc=self.loc, scale=self.scale)
 
     def mean(self) -> float:
         """Mean of the distribution."""
@@ -125,7 +132,7 @@ class Type7StudentTSpec(BasePearsonSpec):
         """Variance of the distribution."""
         if self.nu <= 2:
             return float("nan") if self.nu <= 1 else float("inf")
-        return self.scale**2 * self.nu / (self.nu - 2)
+        return self.scale**2 * (self.nu / (self.nu - 2))
 
     def skew(self) -> float:
         """Skewness of the distribution."""
@@ -140,22 +147,10 @@ class Type7StudentTSpec(BasePearsonSpec):
         return 3.0 + 6.0 / (self.nu - 4)
 
     def moment(self, order: int) -> float:
-        """Raw moment, using the even central moments of Student t."""
-        if np.ndim(order) != 0 or not np.isfinite(order) or int(order) != order or order < 0:
-            raise ValueError("Moment order must be a nonnegative integer")
-        order = int(order)
-        if order >= self.nu:
-            return math.inf if order % 2 == 0 else math.nan
-        if self.loc == 0 and order % 2:
-            return 0.0
-        location, scale = np.longdouble(self.loc), np.longdouble(self.scale)
-        central = np.longdouble(1)
-        raw = location**order
-        for k in range(2, order + 1, 2):
-            central *= (k - 1) * (self.nu / (self.nu - k)) * scale * scale
-            if location != 0 or order == k:
-                raw += math.comb(order, k) * location ** (order - k) * central
-        return float(raw)
+        """Physical raw moment, finite for order < nu."""
+        from ..core._raw_moments import raw_moment
+
+        return raw_moment(self.kind.name, (self.nu,), self.loc, self.scale, order)
 
     def _get_support(self) -> tuple[float, float]:
         """Get the support of the distribution."""
@@ -181,12 +176,13 @@ class Type7StudentTSpec(BasePearsonSpec):
         if kurt <= 3:
             raise ValueError("Kurtosis must be > 3 for Student's t distribution")
 
-        nu = 4.0 + 6.0 / (kurt - 3.0)
+        nu = 4.0 + 6.0 / (float(kurt) - 3.0)
+        # A rounded degree of freedom can cross the fourth-moment pole
+        # or change the moment materially even while it stays above four.
+        if nu <= 4 or not math.isclose(3 + 6 / (nu - 4), kurt, rel_tol=1e-12):
+            raise PrecisionError("Type VII kurtosis cannot be recovered in float64")
 
         # Scale parameter from variance: var = scale^2 * nu / (nu - 2)
-        if nu <= 2:
-            raise ValueError("Degrees of freedom must be > 2 for finite variance")
-
-        scale = math.sqrt(var * (nu - 2) / nu)
+        scale = math.sqrt(var * ((nu - 2) / nu))
 
         return cls(nu=nu, loc=mean, scale=scale)

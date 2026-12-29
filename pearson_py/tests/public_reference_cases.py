@@ -274,3 +274,108 @@ def public_reference_cases():
             )
         )
     return tuple(cases)
+
+
+def reference_raw_moments(case, maximum=12):
+    """Independent unit-law formulas followed by a high-precision affine shift.
+
+    Use the reference parameterization, never the production shape mapping.
+    A nonfinite entry denotes a divergent or undefined integral.
+    """
+    with mp.workdps(80):
+        ref = case.reference
+        if isinstance(ref, AnalyticTypeIV):
+            loc, scale, m, nu = map(mp.mpf, (ref.loc, ref.scale, ref.m, ref.nu))
+            family, shapes, limit = "IV", (), 2 * m - 1
+        else:
+            loc, scale = mp.mpf(ref.kwds["loc"]), mp.mpf(ref.kwds["scale"])
+            shapes = tuple(map(mp.mpf, ref.args))
+            family = ref.dist.name
+            limit = shapes[-1] if family in {"invgamma", "betaprime", "lomax", "t"} else mp.inf
+
+        unit = [mp.mpf(1)]
+        result = [1.0]
+        for n in range(1, maximum + 1):
+            if n >= limit:
+                result.append(math.nan if family in {"IV", "t"} and n % 2 else math.inf)
+                continue
+            if family == "norm":
+                value = 0 if n % 2 else mp.fac2(n - 1)
+            elif family == "beta":
+                value = mp.rf(shapes[0], n) / mp.rf(sum(shapes), n)
+            elif family in {"gamma", "expon"}:
+                value = mp.rf(shapes[0] if shapes else 1, n)
+            elif family == "invgamma":
+                value = mp.gamma(limit - n) / mp.gamma(limit)
+            elif family in {"betaprime", "lomax"}:
+                alpha = shapes[0] if family == "betaprime" else 1
+                value = mp.beta(alpha + n, limit - n) / mp.beta(alpha, limit)
+            elif family == "t":
+                value = (
+                    0
+                    if n % 2
+                    else limit ** (n // 2)
+                    * mp.beta((n + 1) / 2, (limit - n) / 2)
+                    / mp.beta(0.5, limit / 2)
+                )
+            elif family == "IV":
+                previous = (n - 1) * unit[n - 2] if n > 1 else 0
+                value = (previous - nu * unit[n - 1]) / (limit - n)
+            else:
+                raise ValueError(f"Missing independent raw moment formula for {family}")
+            unit.append(value)
+            result.append(
+                float(
+                    mp.fsum(
+                        mp.binomial(n, j) * loc ** (n - j) * scale**j * u
+                        for j, u in enumerate(unit)
+                    )
+                )
+            )
+        return result
+
+
+def reference_tail_points(case):
+    """Physical points and direct CDF (left), SF (right) without a production inverse."""
+    ref = case.reference
+    if isinstance(ref, AnalyticTypeIV):
+        reflected = AnalyticTypeIV(ref.m, -ref.nu, -ref.loc, ref.scale)
+        left, right = ref.loc - 12 * ref.scale, ref.loc + 12 * ref.scale
+        return (left, ref.cdf(left)), (right, reflected.cdf(-right))
+
+    with mp.workdps(80):
+        family = ref.dist.name
+        shapes = tuple(map(mp.mpf, ref.args))
+        loc, scale = ref.kwds["loc"], ref.kwds["scale"]
+        # The probe locations and affine parameters are dyadic to avoid
+        # attributing any rounding of the input to the method under test.
+        if family == "norm":
+            lo, hi = -8, 8
+            lower = upper = mp.erfc(8 / mp.sqrt(2)) / 2
+        elif family == "t":
+            lo, hi = -64, 64
+            nu = shapes[0]
+            lower = upper = mp.betainc(nu / 2, 0.5, 0, nu / (nu + hi**2), regularized=True) / 2
+        elif family == "beta":
+            lo, hi = 2**-16, 1 - 2**-16
+            a, b = shapes
+            lower = mp.betainc(a, b, 0, lo, regularized=True)
+            upper = mp.betainc(b, a, 0, 1 - hi, regularized=True)
+        elif family in {"gamma", "expon"}:
+            lo, hi = 2**-12, 36
+            a = shapes[0] if shapes else 1
+            lower = mp.gammainc(a, 0, lo, regularized=True)
+            upper = mp.gammainc(a, hi, mp.inf, regularized=True)
+        elif family == "invgamma":
+            lo, hi = 2**-6, 128
+            lower = mp.gammainc(shapes[0], 1 / lo, mp.inf, regularized=True)
+            upper = mp.gammainc(shapes[0], 0, 1 / hi, regularized=True)
+        elif family in {"betaprime", "lomax"}:
+            lo, hi = 2**-12, 128
+            a = shapes[0] if family == "betaprime" else 1
+            b = shapes[-1]
+            lower = mp.betainc(a, b, 0, mp.mpf(lo) / (1 + lo), regularized=True)
+            upper = mp.betainc(b, a, 0, mp.mpf(1) / (1 + hi), regularized=True)
+        else:
+            raise ValueError(f"Missing direct tail formula for {family}")
+        return (loc + scale * lo, float(lower)), (loc + scale * hi, float(upper))

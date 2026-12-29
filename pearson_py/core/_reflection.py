@@ -1,7 +1,4 @@
-"""Reflection of a frozen distribution about its requested finite mean."""
-
-import math
-from typing import Any
+"""Reflection of a one-sided frozen distribution."""
 
 import numpy as np
 
@@ -20,6 +17,8 @@ class ReflectedDistribution:
         self.kind = base.kind
 
     def _reflect(self, value):
+        if self.center == 0:
+            return -np.asarray(value, dtype=float)
         return self.center + (self.center - np.asarray(value))
 
     def pdf(self, x):
@@ -72,42 +71,27 @@ class ReflectedDistribution:
             values.append(value)
         return tuple(values) if len(values) != 1 else values[0]
 
-    def moment(self, order):
-        if not np.isscalar(order):
-            raise ValueError("Moment order must be a nonnegative integer")
-        scalar_order: Any = order
-        if not np.isfinite(scalar_order) or int(scalar_order) != scalar_order or scalar_order < 0:
-            raise ValueError("Moment order must be a nonnegative integer")
-        order = int(scalar_order)
-        if order == 0:
-            return 1.0
-        mean, variance, skew, excess = self.stats(moments="mvsk")
-        if order == 1:
-            return mean
-        if order == 2:
-            return mean**2 + variance
-        if order == 3:
-            return mean**3 + 3 * mean * variance + skew * variance**1.5
-        if order == 4:
-            return (
-                mean**4
-                + 6 * mean**2 * variance
-                + 4 * mean * skew * variance**1.5
-                + (excess + 3) * variance**2
-            )
-        highest = self._base.moment(order)
-        if not np.isfinite(highest):
-            return (-1) ** order * highest
-        center = np.longdouble(2) * np.longdouble(self.center)
-        return float(
-            sum(
-                math.comb(order, k) * center ** (order - k) * (-1) ** k * self._base.moment(k)
-                for k in range(order + 1)
-            )
-        )
+    def moment_exists(self, order, *, strict=False):
+        return self._base.moment_exists(order, strict=strict)
+
+    def moment_existence_limit(self, *, strict=False):
+        return self._base.moment_existence_limit(strict=strict)
+
+    def moment(self, order, *, strict=False):
+        # Reflect the kernel before taking powers, avoiding cancellation in
+        # a binomial expansion of shifted raw moments.
+        return self._base._pearson_moments.evaluate(order, strict=strict, reflect_about=self.center)
 
     def entropy(self):
         return self._base.entropy()
+
+    @property
+    def random_state(self):
+        return self._base.random_state
+
+    @random_state.setter
+    def random_state(self, seed):
+        self._base.random_state = seed
 
     def rvs(self, size=None, random_state=None):
         result = self._reflect(self._base.rvs(size=size, random_state=random_state))
