@@ -14,7 +14,8 @@ the [December 18 candidate](ACCURACY_0.2.0b2_2026-12-18.md) or the December 17
 ## Reproducing an installed build
 
 Start in a new directory with the matching wheel and source archive.
-Check their SHA-256 digests against the candidate record. In a fresh
+Check their SHA-256 digests against `SHA256SUMS` on the
+[prerelease page](https://github.com/robertkhdev/pearson-py/releases/tag/v0.2.0b2). In a fresh
 Python 3.13 environment, install the wheel and mpmath. For the second
 recorded run use NumPy 2.5.5, SciPy 1.18.1 and mpmath 1.4.1.
 

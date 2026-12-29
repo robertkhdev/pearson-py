@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0b2 (unreleased candidate)
+## 0.2.0b2 (prerelease)
 
 - Preserve endpoint distances in reflected one-sided laws, including gamma
   probabilities, inverse probabilities and random draws.

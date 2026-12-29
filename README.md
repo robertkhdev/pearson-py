@@ -5,7 +5,8 @@ consistent SciPy frozen-distribution interface.
 
 ## Install from source
 
-For the 0.2.0b2 candidate, start in its extracted source distribution.
+For the [0.2.0b2 prerelease](https://github.com/robertkhdev/pearson-py/releases/tag/v0.2.0b2),
+start in the extracted source distribution.
 The [repository](https://github.com/robertkhdev/pearson-py) may be at a
 different revision.
 
@@ -79,8 +80,9 @@ repeats both the numerical grid and the matched estimation study.
 The [citation file](CITATION.cff) gives the project credit and repository.
 Include the archive SHA-256 or exact revision alongside the version.
 
-> Robert. *pearson-py: Pearson Distribution System*. Version 0.2.0b2
-> (software candidate). [Source repository](https://github.com/robertkhdev/pearson-py).
+> Robert Hammond. *pearson-py: Pearson Distribution System*.
+> [Version 0.2.0b2](https://github.com/robertkhdev/pearson-py/releases/tag/v0.2.0b2)
+> (software prerelease).
 
 Append the identifier of the build you used. For an analysis, also record
 Python, NumPy and SciPy versions, the family and parameterization, moment

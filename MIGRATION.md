@@ -1,6 +1,6 @@
 # API migration for the research beta
 
-These changes describe the `0.2.0b2` candidate relative to the public
+These changes describe the `0.2.0b2` prerelease relative to the public
 `0.2.0b1` beta. Record the [build identifier](README.md#citing-the-software)
 and recheck results at the parameters used in your study.
 
