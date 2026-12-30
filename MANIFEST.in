@@ -23,6 +23,7 @@ include docs/ACCURACY_0.2.0b1_2026-12-17.md
 include docs/ACCURACY_0.2.0b1_2026-12-17_estimators.md
 include docs/ACCURACY_0.2.0b2_2026-12-18.md
 include docs/ACCURACY_0.2.0b2_2026-12-28.md
+include docs/ACCURACY_0.2.0rc1_2026-12-30.md
 include docs/API_REFERENCE.md
 include docs/ESTIMATION.md
 include docs/INDEX.md
@@ -90,6 +91,7 @@ include pearson_py/tests/test_scipy_protocol.py
 include pearson_py/tests/test_scipy_reference_families.py
 include pearson_py/tests/test_shifted_symmetric_bounded_types.py
 include pearson_py/tests/test_source_inventory.py
+include pearson_py/tests/test_tail_audit.py
 include pearson_py/tests/test_type4_moments.py
 include pearson_py/tests/test_type4_property_based.py
 include pearson_py/tests/test_type4_stability.py
@@ -99,6 +101,7 @@ include pearson_py/types/_base.py
 include pearson_py/types/_beta_numerics.py
 include pearson_py/types/_density.py
 include pearson_py/types/_log_tails.py
+include pearson_py/types/_tail_quantiles.py
 include pearson_py/types/type0_normal.py
 include pearson_py/types/type10_exponential.py
 include pearson_py/types/type11_pareto.py

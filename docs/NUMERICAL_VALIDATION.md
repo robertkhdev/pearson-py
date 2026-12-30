@@ -1,12 +1,13 @@
 # Numerical validation
 
 See the [methods and taxonomy](RESEARCH_METHODS.md) for the model definitions
-and the [versioned error tables](ACCURACY_0.2.0b2_2026-12-28.md) for the
-observed results. The acceptance criteria below are fixed independently of
+and the [versioned error tables](ACCURACY_0.2.0rc1_2026-12-30.md) for the
+0.2.0rc1 results. The acceptance criteria below are fixed independently of
 the observed maxima. The distribution checks are separate from the
 [matched estimation experiment](ESTIMATION.md#matched-simulation).
 
 For earlier measurements, use the source archive and environment matching
+the [December 28 beta](ACCURACY_0.2.0b2_2026-12-28.md),
 the [December 18 candidate](ACCURACY_0.2.0b2_2026-12-18.md) or the December 17
 [documentation](ACCURACY_0.2.0b1_2026-12-17.md) and
 [estimator](ACCURACY_0.2.0b1_2026-12-17_estimators.md) builds.
@@ -14,15 +15,14 @@ the [December 18 candidate](ACCURACY_0.2.0b2_2026-12-18.md) or the December 17
 ## Reproducing an installed build
 
 Start in a new directory with the matching wheel and source archive.
-Check their SHA-256 digests against `SHA256SUMS` on the
-[prerelease page](https://github.com/robertkhdev/pearson-py/releases/tag/v0.2.0b2). In a fresh
+Check their SHA-256 digests against the matching `SHA256SUMS`. In a fresh
 Python 3.13 environment, install the wheel and mpmath. For the second
 recorded run use NumPy 2.5.5, SciPy 1.18.1 and mpmath 1.4.1.
 
 ```sh
-python -m pip install numpy==2.1.3 scipy==1.15.3 mpmath==1.3.0 ./pearson_py-0.2.0b2-py3-none-any.whl
-tar -xzf pearson_py-0.2.0b2.tar.gz
-python -I pearson_py-0.2.0b2/dev_scripts/reproduce_study.py study
+python -m pip install numpy==2.1.3 scipy==1.15.3 mpmath==1.3.0 ./pearson_py-0.2.0rc1-py3-none-any.whl
+tar -xzf pearson_py-0.2.0rc1.tar.gz
+python -I pearson_py-0.2.0rc1/dev_scripts/reproduce_study.py study
 ```
 
 The [driver](../dev_scripts/reproduce_study.py) checks the installed
@@ -56,7 +56,7 @@ and `y` the quantile after construction from the reference moments.
 | Mismatches | Count of disagreements in the 64 × 7 seeded threshold comparisons for a law |
 | Integrated density | Absolute error of the mass and each of the four moments recovered by integrating the density |
 
-For example, the largest relative density error on December 28 occurred
+For example, the largest relative density error on December 30 occurred
 in `python_VIII_01` in both runs. Its beta shapes are 0.375, its center
 is −1.375 and its half-width is 1.625. The observed error was about
 `7.39e-11` at the evaluated quantiles against a limit of `2e-8`.
@@ -74,9 +74,9 @@ table. To reproduce the dated document, pass the original reports in order.
 ```sh
 version=$(python -c 'import scipy; print(scipy.__version__)')
 python -m pearson_py.tests.public_reference_validation > "validation-$version.json"
-python -m dev_scripts.render_accuracy --date 2026-12-28 \
+python -m dev_scripts.render_accuracy --date 2026-12-30 \
     validation-1.15.3.json validation-1.18.1.json \
-    --check docs/ACCURACY_0.2.0b2_2026-12-28.md
+    --check docs/ACCURACY_0.2.0rc1_2026-12-30.md
 ```
 
 For a fresh measurement, pass the actual run date and one or more reports,
@@ -266,6 +266,33 @@ standardized coordinate underflows. For tiny probabilities the implementation
 factors out the density at the integration boundary before quadrature.
 Tests use independent incomplete gamma and beta formulas, limiting power
 laws, and the identity `logsf(x) = -x` for a unit exponential.
+
+## Additional tail checks in 0.2.0rc1
+
+Run `python -m pytest pearson_py/tests/test_tail_audit.py` from the
+source tree. This [test module](../pearson_py/tests/test_tail_audit.py)
+compares each family with 90-digit mpmath calculations at three scales.
+The grid checks density, log density, both probabilities and their logs.
+For a smaller tail of at least `1e-300`, its independently calculated
+probability is inverted and compared with the original physical input.
+The Type IV grid uses the exact truncated exponential angle law at
+`m=1`. The separate reference study covers other Type IV shapes.
+
+The relative tolerances are `2e-10` for densities and probabilities
+and `2e-8` for inverses, with an absolute floor of `5e-323` for
+subnormal outputs. Log values use the larger of `2e-10` absolute and
+`1e-12` relative. These checks supplement the versioned tables without
+changing their acceptance criteria. They cover sampled inputs and do
+not bound errors everywhere in the parameter space.
+
+Inverse gamma swaps the two gamma tails. The Student t calculation uses
+the incomplete beta function in the smaller tail and log odds when
+squaring a distance would overflow. Beta-prime quantiles use reciprocal
+symmetry to avoid rounding a beta coordinate to one. Scaled integration
+and root finding can be slower for concentrated beta-prime shapes.
+A log probability can remain finite even if the corresponding ordinary
+probability rounds to zero. Extremely small quantiles may still round to
+a support endpoint after applying the physical scale and location.
 
 ## Independent density integration
 

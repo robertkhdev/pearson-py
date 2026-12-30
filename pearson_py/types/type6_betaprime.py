@@ -11,6 +11,7 @@ from ..core._factory import PearsonType
 from ..core._moments import pearson_coefficients_from_variance
 from ._base import BasePearsonSpec
 from ._log_tails import one_sided_log_tail
+from ._tail_quantiles import beta_prime_quantile
 
 __all__ = ["Type6Spec"]
 
@@ -105,13 +106,11 @@ class Type6Spec(BasePearsonSpec):
         y = (x - self.loc) / self.theta
         return stats.betaprime.cdf(y, self.m, self.n)
 
-    def ppf(self, q: float) -> float:
-        """Percent point function (inverse CDF)."""
-        return float(self.loc + self.theta * stats.betaprime.ppf(q, self.m, self.n))
+    def ppf(self, q):
+        return float(self.ppf_vec(q))
 
     def ppf_vec(self, q):
-        """Vectorized percent point function."""
-        return self.loc + self.theta * stats.betaprime.ppf(q, self.m, self.n)
+        return beta_prime_quantile(q, self.m, self.n, self.loc, self.theta, survival=False)
 
     def logpdf(self, x: float) -> float:
         """Log probability density function."""
@@ -144,13 +143,11 @@ class Type6Spec(BasePearsonSpec):
         y = (x - self.loc) / self.theta
         return stats.betaprime.sf(y, self.m, self.n)
 
-    def isf(self, q: float) -> float:
-        """Inverse survival function."""
-        return float(self.loc + self.theta * stats.betaprime.isf(q, self.m, self.n))
+    def isf(self, q):
+        return float(self.isf_vec(q))
 
     def isf_vec(self, q):
-        """Vectorized inverse survival function."""
-        return self.loc + self.theta * stats.betaprime.isf(q, self.m, self.n)
+        return beta_prime_quantile(q, self.m, self.n, self.loc, self.theta, survival=True)
 
     def entropy(self) -> float:
         """Differential entropy."""

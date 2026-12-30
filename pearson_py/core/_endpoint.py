@@ -69,11 +69,11 @@ def _tail(a, b, width, distance, log_distance, complement):
 def _invert(a, b, lo, width, hi, q, center, *, survival):
     from ..types._beta_numerics import beta_ppf_warning_threshold, beta_quantile_point
 
+    if not 0 <= q <= 1:
+        return math.nan, math.nan, "invalid", math.nan, math.nan
     value, upper, t = beta_quantile_point(
         a, b, q, lo, width, hi, center=center, survival=survival, extended=True
     )
-    if not 0 <= q <= 1:
-        return math.nan, math.nan, "invalid", math.nan, math.nan
     endpoint, side = (hi, "upper") if upper else (lo, "lower")
     if q == 0 or q == 1:
         return value, endpoint, side, 0.0, -math.inf

@@ -7,11 +7,30 @@ from typing import Any, ClassVar
 
 import numpy as np
 from scipy.stats import t
-from scipy.stats import t as _log_reference
 
 from ..core._factory import PearsonType
 from ..exceptions import PrecisionError
 from ._base import BasePearsonSpec
+from ._log_tails import student_tail
+from ._tail_quantiles import student_quantile
+
+
+def student_logpdf(x, nu, loc, scale):
+    """Keep the kernel in log space when the squared distance overflows."""
+    x, nu, loc, scale = np.broadcast_arrays(
+        *(np.asarray(v, dtype=float) for v in (x, nu, loc, scale))
+    )
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        distance = np.abs(x - loc)
+        log_distance = np.where(
+            np.isinf(distance), np.log(np.abs(x / 2 - loc / 2)) + math.log(2), np.log(distance)
+        )
+        log_ratio = 2 * (log_distance - np.log(scale)) - np.log(nu)
+        # logaddexp(0, log_ratio) is log(1 + z**2 / nu).
+        value = t.logpdf(0.0, nu) - np.log(scale) - ((nu + 1) / 2) * np.logaddexp(0.0, log_ratio)
+        valid = (nu > 0) & (scale > 0) & np.isfinite(nu) & np.isfinite(scale) & np.isfinite(loc)
+        return np.where(valid, value, np.nan)[()]
+
 
 __all__ = ["Type7StudentTSpec"]
 
@@ -50,53 +69,41 @@ class Type7StudentTSpec(BasePearsonSpec):
         self.loc = loc
         self.scale = scale
 
-    def pdf(self, x: float) -> float:
-        """Probability density function."""
-        return float(t.pdf(x, df=self.nu, loc=self.loc, scale=self.scale))
+    def pdf(self, x):
+        return float(self.pdf_vec(x))
 
     def pdf_vec(self, x):
-        """Vectorized probability density function."""
-        return t.pdf(x, df=self.nu, loc=self.loc, scale=self.scale)
+        return np.exp(student_logpdf(x, self.nu, self.loc, self.scale))
 
-    def cdf(self, x: float) -> float:
-        """Cumulative distribution function."""
-        return float(t.cdf(x, df=self.nu, loc=self.loc, scale=self.scale))
+    def cdf(self, x):
+        return float(self.cdf_vec(x))
 
     def cdf_vec(self, x):
-        """Vectorized cumulative distribution function."""
-        return t.cdf(x, df=self.nu, loc=self.loc, scale=self.scale)
+        return student_tail(x, self.nu, self.loc, self.scale, survival=False, logarithmic=False)
 
-    def ppf(self, q: float) -> float:
-        """Percent point function (inverse CDF)."""
-        return float(t.ppf(q, df=self.nu, loc=self.loc, scale=self.scale))
+    def ppf(self, q):
+        return float(self.ppf_vec(q))
 
     def ppf_vec(self, q):
-        """Vectorized percent point function."""
-        return t.ppf(q, df=self.nu, loc=self.loc, scale=self.scale)
+        return student_quantile(q, self.nu, self.loc, self.scale, survival=False)
 
-    def logpdf(self, x: float) -> float:
-        """Log probability density function."""
-        return float(t.logpdf(x, df=self.nu, loc=self.loc, scale=self.scale))
+    def logpdf(self, x):
+        return float(self.logpdf_vec(x))
 
     def logpdf_vec(self, x):
-        """Vectorized log probability density function."""
-        return t.logpdf(x, df=self.nu, loc=self.loc, scale=self.scale)
+        return student_logpdf(x, self.nu, self.loc, self.scale)
 
-    def sf(self, x: float) -> float:
-        """Survival function."""
-        return float(t.sf(x, df=self.nu, loc=self.loc, scale=self.scale))
+    def sf(self, x):
+        return float(self.sf_vec(x))
 
     def sf_vec(self, x):
-        """Vectorized survival function."""
-        return t.sf(x, df=self.nu, loc=self.loc, scale=self.scale)
+        return student_tail(x, self.nu, self.loc, self.scale, survival=True, logarithmic=False)
 
-    def isf(self, q: float) -> float:
-        """Inverse survival function."""
-        return float(t.isf(q, df=self.nu, loc=self.loc, scale=self.scale))
+    def isf(self, q):
+        return float(self.isf_vec(q))
 
     def isf_vec(self, q):
-        """Vectorized inverse survival function."""
-        return t.isf(q, df=self.nu, loc=self.loc, scale=self.scale)
+        return student_quantile(q, self.nu, self.loc, self.scale, survival=True)
 
     def entropy(self) -> float:
         """Differential entropy."""
@@ -109,18 +116,16 @@ class Type7StudentTSpec(BasePearsonSpec):
         )
 
     def logcdf(self, x):
-        """Evaluate logcdf directly in log space."""
         return float(self.logcdf_vec(x))
 
     def logcdf_vec(self, x):
-        return _log_reference.logcdf(x, self.nu, loc=self.loc, scale=self.scale)
+        return student_tail(x, self.nu, self.loc, self.scale, survival=False, logarithmic=True)
 
     def logsf(self, x):
-        """Evaluate logsf directly in log space."""
         return float(self.logsf_vec(x))
 
     def logsf_vec(self, x):
-        return _log_reference.logsf(x, self.nu, loc=self.loc, scale=self.scale)
+        return student_tail(x, self.nu, self.loc, self.scale, survival=True, logarithmic=True)
 
     def mean(self) -> float:
         """Mean of the distribution."""

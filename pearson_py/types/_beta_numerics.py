@@ -381,6 +381,12 @@ def physical_beta_probabilities(
         out = np.where(valid, np.where(one, 1.0, 0.0), np.nan)
         betainc(alpha, beta, t, out=out, where=ordinary & ~complement)
         betaincc(alpha, beta, t, out=out, where=ordinary & complement)
+        if not logarithmic:
+            # A complementary kernel can round 1-t before evaluating the
+            # arcsine law. Compute the larger mass from the smaller one.
+            large = ordinary & complement & (out > 0.5)
+            betainc(alpha, beta, t, out=out, where=large)
+            np.subtract(1.0, out, out=out, where=large)
         if logarithmic:
             # Use the opposite tail in log1p for probabilities near one.
             special |= ordinary & (out < np.finfo(float).tiny)
@@ -554,6 +560,8 @@ def physical_beta_probability(
     direct = stable_beta_sf_standardized if survival else stable_beta_cdf_standardized
     probability = direct(a, b, t, small_shape_hint=small_shape_hint)
     if not logarithmic:
+        if survival and probability > 0.5:
+            return 1 - stable_beta_cdf_standardized(a, b, t, small_shape_hint=small_shape_hint)
         return probability
     if probability > 0.5:
         opposite = stable_beta_cdf_standardized if survival else stable_beta_sf_standardized

@@ -6,10 +6,10 @@ from typing import Any, ClassVar
 
 import numpy as np
 from scipy import stats
-from scipy.stats import invgamma as _log_reference
 
 from ..core._factory import PearsonType
 from ._base import BasePearsonSpec
+from ._log_tails import one_sided_log_tail
 
 __all__ = ["Type5Spec"]
 
@@ -18,7 +18,7 @@ class Type5Spec(BasePearsonSpec):
     """
     Pearson Type V distribution specification.
 
-    This is the inverse gamma family with heavy left tail.
+    This is the inverse gamma family with heavy right tail.
 
     Parameters
     ----------
@@ -125,14 +125,14 @@ class Type5Spec(BasePearsonSpec):
         return float(self.logcdf_vec(x))
 
     def logcdf_vec(self, x):
-        return _log_reference.logcdf(x, self.m, loc=self.loc, scale=self.beta)
+        return one_sided_log_tail(x, (self.m,), self.loc, self.beta, inverse=True, survival=False)
 
     def logsf(self, x):
         """Evaluate logsf directly in log space."""
         return float(self.logsf_vec(x))
 
     def logsf_vec(self, x):
-        return _log_reference.logsf(x, self.m, loc=self.loc, scale=self.beta)
+        return one_sided_log_tail(x, (self.m,), self.loc, self.beta, inverse=True, survival=True)
 
     def mean(self) -> float:
         """Mean of the distribution."""

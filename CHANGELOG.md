@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0rc1 (release candidate)
+
+- Preserve inverse gamma log probabilities and Student t densities, tails
+  and quantiles beyond the range of intermediate float64 calculations.
+- Invert beta-prime tails in beta log odds. Use scaled integrals for
+  concentrated shapes and retain small gamma coordinates when rescaling.
+- Recover representable normal, gamma and exponential tail probabilities
+  and scaled densities. Preserve physical distances for Lomax log tails
+  and correct bounded beta probabilities near an endpoint.
+- Seeded Type VI and VII draws can differ slightly from 0.2.0b2 after
+  the inverse corrections. See the [migration guide](MIGRATION.md).
+- Add high-precision checks across all 13 families and focused regressions
+  for scalar, broadcast, affine and moment-based evaluations.
+
 ## 0.2.0b2 (prerelease)
 
 - Preserve endpoint distances in reflected one-sided laws, including gamma

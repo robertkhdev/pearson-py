@@ -42,8 +42,8 @@ class _SpecDelegatingFrozenDistribution:
         return getattr(self._dist, item)
 
     def _vectorize_scalar_method(self, name: str):
-        if self.kind in _BETA_TYPES:
-            # Keep every bounded operation on the same physical endpoints.
+        if self.kind != PearsonType.IV:
+            # Reuse physical-coordinate evaluation for fitted laws too.
             return getattr(self._dist, name)
         scalar = getattr(self._spec, name, None)
         vector = getattr(self._spec, f"{name}_vec", None)
@@ -480,11 +480,37 @@ def _generator_class(spec_cls: Any) -> type[stats.rv_continuous]:
                 return physical_beta_density(
                     a, b, x, lo, width, hi, center=center, logarithmic=logarithmic
                 )
-            if spec_cls.kind == PearsonType.III:
+            if spec_cls.kind in (PearsonType.III, PearsonType.X):
                 from ..types.type3_gamma import gamma_density
 
                 (k,), loc, scale = self._parse_args(*args, **kwds)
+                if spec_cls.kind == PearsonType.X:
+                    k, scale = 1.0, np.asarray(scale) * k
                 return gamma_density(x, k, loc, scale, logarithmic=logarithmic)
+            if spec_cls.kind == PearsonType.NORMAL:
+                with np.errstate(over="ignore", under="ignore"):
+                    value = super().logpdf(x, *args, **kwds)
+                    return value if logarithmic else np.exp(value)
+            if spec_cls.kind == PearsonType.VII:
+                from ..types.type7_student_t import student_logpdf
+
+                (nu,), loc, scale = self._parse_args(*args, **kwds)
+                value = student_logpdf(x, nu, loc, scale)
+                with np.errstate(over="ignore", under="ignore"):
+                    return value if logarithmic else np.exp(value)
+            if spec_cls.kind in (PearsonType.V, PearsonType.VI, PearsonType.XI):
+                from ..types._density import heavy_tail_density
+
+                shapes, loc, scale = self._parse_args(*args, **kwds)
+                return heavy_tail_density(
+                    x,
+                    shapes,
+                    loc,
+                    scale,
+                    inverse=spec_cls.kind == PearsonType.V,
+                    lomax=spec_cls.kind == PearsonType.XI,
+                    logarithmic=logarithmic,
+                )
             method = super().logpdf if logarithmic else super().pdf
             return method(x, *args, **kwds)
 
@@ -504,49 +530,78 @@ def _generator_class(spec_cls: Any) -> type[stats.rv_continuous]:
                 a, b, x, lo, width, hi, center=center, survival=survival, logarithmic=logarithmic
             )
 
-        def cdf(self, x, *args, **kwds):
-            if spec_cls.kind in _BETA_TYPES:
-                return self._physical_beta(x, args, kwds)
-            if spec_cls.kind == PearsonType.III:
+        def _probability(self, x, args, kwds, *, survival, logarithmic):
+            kind = spec_cls.kind
+            if kind in _BETA_TYPES:
+                return self._physical_beta(
+                    x, args, kwds, survival=survival, logarithmic=logarithmic
+                )
+            if kind in (PearsonType.VII, PearsonType.XI):
+                from ..types._log_tails import lomax_tail, student_tail
+
+                (shape,), loc, scale = self._parse_args(*args, **kwds)
+                tail = student_tail if kind == PearsonType.VII else lomax_tail
+                return tail(x, shape, loc, scale, survival=survival, logarithmic=logarithmic)
+            if kind in (PearsonType.III, PearsonType.V, PearsonType.VI, PearsonType.X):
+                from ..types._log_tails import one_sided_log_tail
                 from ..types.type3_gamma import gamma_probability
 
-                (k,), loc, scale = self._parse_args(*args, **kwds)
-                if np.ndim(scale) or scale != 1:
-                    return gamma_probability(x, k, loc, scale)
-            return super().cdf(x, *args, **kwds)
+                shapes, loc, scale = self._parse_args(*args, **kwds)
+                if kind == PearsonType.X:
+                    # The exponential stores theta as a shape.
+                    scale = np.asarray(scale) * shapes[0]
+                    shapes = (1.0,)
+                if not logarithmic and kind in (PearsonType.III, PearsonType.X):
+                    if kind == PearsonType.III and np.ndim(scale) == 0 and scale == 1:
+                        # Keep the cached unit specs for repeated shape calls.
+                        method = super().sf if survival else super().cdf
+                        return method(x, *args, **kwds)
+                    return gamma_probability(x, shapes[0], loc, scale, survival=survival)
+                value = one_sided_log_tail(
+                    x, shapes, loc, scale, survival=survival, inverse=kind == PearsonType.V
+                )
+                with np.errstate(under="ignore"):
+                    return value if logarithmic else np.exp(value)
+            if kind == PearsonType.NORMAL:
+                # The direct normal CDF rounds to zero around -38 even
+                # though a subnormal probability can still be represented.
+                method = super().logsf if survival else super().logcdf
+                with np.errstate(over="ignore", under="ignore"):
+                    value = method(x, *args, **kwds)
+                    return value if logarithmic else np.exp(value)
+            if logarithmic:
+                method = super().logsf if survival else super().logcdf
+            else:
+                method = super().sf if survival else super().cdf
+            return method(x, *args, **kwds)
+
+        def cdf(self, x, *args, **kwds):
+            return self._probability(x, args, kwds, survival=False, logarithmic=False)
 
         def sf(self, x, *args, **kwds):
-            if spec_cls.kind in _BETA_TYPES:
-                return self._physical_beta(x, args, kwds, survival=True)
-            if spec_cls.kind == PearsonType.III:
-                from ..types.type3_gamma import gamma_probability
-
-                (k,), loc, scale = self._parse_args(*args, **kwds)
-                if np.ndim(scale) or scale != 1:
-                    return gamma_probability(x, k, loc, scale, survival=True)
-            return super().sf(x, *args, **kwds)
+            return self._probability(x, args, kwds, survival=True, logarithmic=False)
 
         def logcdf(self, x, *args, **kwds):
-            if spec_cls.kind in _BETA_TYPES:
-                return self._physical_beta(x, args, kwds, logarithmic=True)
-            if spec_cls.kind in (PearsonType.III, PearsonType.VI):
-                from ..types._log_tails import one_sided_log_tail
-
-                shapes, loc, scale = self._parse_args(*args, **kwds)
-                return one_sided_log_tail(x, shapes, loc, scale, survival=False)
-            return super().logcdf(x, *args, **kwds)
+            return self._probability(x, args, kwds, survival=False, logarithmic=True)
 
         def logsf(self, x, *args, **kwds):
-            if spec_cls.kind in _BETA_TYPES:
-                return self._physical_beta(x, args, kwds, survival=True, logarithmic=True)
-            if spec_cls.kind in (PearsonType.III, PearsonType.VI):
-                from ..types._log_tails import one_sided_log_tail
-
-                shapes, loc, scale = self._parse_args(*args, **kwds)
-                return one_sided_log_tail(x, shapes, loc, scale, survival=True)
-            return super().logsf(x, *args, **kwds)
+            return self._probability(x, args, kwds, survival=True, logarithmic=True)
 
         def _public_quantile(self, q, args, kwds, *, survival=False):
+            if spec_cls.kind in (PearsonType.III, PearsonType.V):
+                from ..types._tail_quantiles import gamma_quantile
+
+                (k,), loc, scale = self._parse_args(*args, **kwds)
+                return gamma_quantile(
+                    q, k, loc, scale, survival=survival, inverse=spec_cls.kind == PearsonType.V
+                )
+            if spec_cls.kind in (PearsonType.VI, PearsonType.VII):
+                from ..types._tail_quantiles import beta_prime_quantile, student_quantile
+
+                shapes, loc, scale = self._parse_args(*args, **kwds)
+                if spec_cls.kind == PearsonType.VII:
+                    return student_quantile(q, shapes[0], loc, scale, survival=survival)
+                return beta_prime_quantile(q, shapes[0], shapes[1], loc, scale, survival=survival)
             if spec_cls.kind not in _BETA_TYPES:
                 function = super().isf if survival else super().ppf
                 return function(q, *args, **kwds)

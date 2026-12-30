@@ -54,7 +54,6 @@ def _large_gamma_logpdf(x, k, loc, theta):
 
 def gamma_density(x, k, loc, theta, *, logarithmic=False):
     """Physical density for both explicit and moment-based constructors."""
-    method = gamma.logpdf if logarithmic else gamma.pdf
     if np.ndim(k) == np.ndim(loc) == np.ndim(theta) == 0:
         if k >= 1024 and theta > 0 and np.isfinite([k, loc, theta]).all():
             value = _large_gamma_logpdf(x, float(k), float(loc), float(theta))
@@ -68,7 +67,9 @@ def gamma_density(x, k, loc, theta, *, logarithmic=False):
     # A negative displacement can divide to -0, where a singular density
     # would be evaluated as though x were exactly on the support.
     with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
-        result = method(x, k, loc=loc, scale=theta)
+        # Include the physical Jacobian before rounding a tiny unit density.
+        log_result = gamma.logpdf(x, k, loc=loc, scale=theta)
+        result = log_result if logarithmic else np.exp(log_result)
         gap = np.asarray(x, dtype=float) - loc
         tiny = (
             (gap != 0)
@@ -91,12 +92,21 @@ def gamma_probability(x, k, loc, theta, *, survival=False):
     with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
         result = method(x, k, loc=loc, scale=theta)
         gap = np.asarray(x, dtype=float) - loc
-        tiny = (gap > 0) & (gap / theta < np.finfo(float).tiny) & (np.asarray(theta) > 0)
-        if not np.any(tiny):
+        retry = (
+            (gap > 0)
+            & np.isfinite(x)
+            & (np.asarray(theta) > 0)
+            & ((gap / theta < np.finfo(float).tiny) | (result < np.finfo(float).tiny))
+        )
+        if not np.any(retry):
             return result
-        log_mass = np.asarray(k) * (np.log(gap) - np.log(theta)) - gammaln(np.asarray(k) + 1)
-        mass = -np.expm1(log_mass) if survival else np.exp(log_mass)
-        return np.where(tiny & (np.asarray(k) > 0), mass, result)[()]
+        points, shapes, locations, scales = np.broadcast_arrays(x, k, loc, theta)
+        log_mass = one_sided_log_tail(
+            points[retry], (shapes[retry],), locations[retry], scales[retry], survival=survival
+        )
+        repaired = np.array(result, copy=True)
+        repaired[retry] = np.exp(log_mass)
+        return repaired[()]
 
 
 class Type3GammaSpec(BasePearsonSpec):
