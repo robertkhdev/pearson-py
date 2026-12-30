@@ -187,7 +187,7 @@ python -m pearson_py.tests.estimator_validation > estimation.json
 python -m pytest -W error pearson_py/tests/test_family_estimators.py
 ```
 
-The December 28 local runs with SciPy 1.15.3 and 1.18.1 each returned
+The December 30 local runs with SciPy 1.15.3 and 1.18.1 each returned
 4,571 fits in 4,800 attempts. Separate rank-weight and likelihood
 calculations confirmed that all 229 rejections were outside the requested
 estimator's domain. The program returns a nonzero status for unexpected

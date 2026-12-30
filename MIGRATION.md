@@ -1,8 +1,27 @@
-# API migration for the research beta
+# Upgrading to 0.2.0rc1
 
-These changes describe the `0.2.0b2` prerelease relative to the public
-`0.2.0b1` beta. Record the [build identifier](README.md#citing-the-software)
-and recheck results at the parameters used in your study.
+## From 0.2.0b2
+
+Public call signatures are unchanged. Recheck results that depend on
+extreme quantiles, log probabilities, or densities at very small scales.
+For example, the Type V log CDF at 0.001 with unit shape and scale
+now returns −1,000. The ordinary CDF rounds to zero. The Type VII
+inverse survival function with one degree of freedom at probability
+1e−120 returns about 3.1831e119 across the tested SciPy versions.
+
+The corrected inverse functions can also change the last digits of
+seeded Type VI and VII draws. For an exact replay, keep the original
+software build, NumPy and SciPy versions, random generator and seed.
+Recheck stored simulations that use exact equality or a cutoff close
+to a simulated value.
+
+Record the [build identifier](README.md#citing-the-software) and check
+your parameter range against the [numerical guidance](docs/NUMERICAL_VALIDATION.md).
+
+## From 0.2.0b1
+
+The remaining sections cover changes introduced in 0.2.0b2 that also
+apply to this candidate.
 
 ## Location and scale
 

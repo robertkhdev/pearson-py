@@ -1,13 +1,13 @@
 # Documentation index
 
-This is the documentation for the `pearson_py` research beta.
+This is the documentation for `pearson_py` release candidate 0.2.0rc1.
 
 | Task | Document |
 |---|---|
 | Install and verify a source build | [Installation](INSTALLATION.md) |
 | Understand moment conventions and construction | [User guide](USER_GUIDE.md) |
 | Trace the equations, classification and supports | [Research methods and taxonomy](RESEARCH_METHODS.md) |
-| Compare observed errors with their limits | [Version 0.2.0b2, December 28 build](ACCURACY_0.2.0b2_2026-12-28.md) |
+| Compare observed errors with their limits | [Version 0.2.0rc1, December 30 build](ACCURACY_0.2.0rc1_2026-12-30.md) |
 | Reproduce the results using an installed package | [Installed build verification](NUMERICAL_VALIDATION.md#reproducing-an-installed-build) |
 | Identify the software used in a study | [Citation guidance](../README.md#citing-the-software) and [metadata](../CITATION.cff) |
 | Fit by likelihood or L-moments and inspect simulation results | [Estimator guide](ESTIMATION.md) |

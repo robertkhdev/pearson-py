@@ -62,3 +62,56 @@ def log1pmx(x):
     for n in range(9, 1, -1):
         p = (-1 if n % 2 == 0 else 1) / n + x * p
     return x * x * p
+
+
+def heavy_tail_density(x, shapes, loc, scale, *, inverse=False, lomax=False, logarithmic=False):
+    """Log kernels for inverse gamma, beta prime and its Lomax special case."""
+    from fractions import Fraction
+
+    from scipy.special import betaln
+
+    from ._beta_numerics import _CONCENTRATED, _beta_log_kernel
+
+    x, loc, scale, *params = np.broadcast_arrays(
+        *(np.asarray(v, dtype=float) for v in (x, loc, scale, *shapes))
+    )
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        valid = (scale > 0) & np.isfinite(scale) & np.isfinite(loc) & ~np.isnan(x)
+        for shape in params:
+            valid &= (shape > 0) & np.isfinite(shape)
+        gap = x - loc
+        log_gap = np.where(np.isposinf(gap), np.log(x / 2 - loc / 2) + math.log(2), np.log(gap))
+        z = log_gap - np.log(scale)
+        if inverse:
+            (k,) = params
+            reciprocal = np.where(np.isposinf(gap), np.exp(-z), scale / gap)
+            value = -k * z - reciprocal - gammaln(k) - log_gap
+            value = np.where(gap > 0, value, -np.inf)
+        elif lomax:
+            (m,) = params
+            valid &= m > 1
+            value = np.log(m) - np.log(scale) - (m + 1) * np.logaddexp(0.0, z)
+            value = np.where(gap >= 0, value, -np.inf)
+        else:
+            a, b = params
+            # The beta density in log odds has Jacobian 1/(x-loc).
+            value = -a * np.logaddexp(0.0, -z) - b * np.logaddexp(0.0, z) - betaln(a, b) - log_gap
+            endpoint = np.where(a == 1, np.log(b) - np.log(scale), np.where(a < 1, np.inf, -np.inf))
+            value = np.where(gap == 0, endpoint, np.where(gap > 0, value, -np.inf))
+            large = (
+                valid
+                & np.isfinite(x)
+                & (gap > 0)
+                & (np.minimum(a, b) >= 16)
+                & (np.maximum(a, b) >= _CONCENTRATED)
+            )
+            for i in np.flatnonzero(large):
+                distance = Fraction(float(x.flat[i])) - Fraction(float(loc.flat[i]))
+                t = distance / (distance + Fraction(float(scale.flat[i])))
+                left, right = float(a.flat[i]), float(b.flat[i])
+                slope = Fraction(left) * (1 - t) - Fraction(right) * t
+                if slope < 0:
+                    left, right, t, slope = right, left, 1 - t, -slope
+                value.flat[i] = _beta_log_kernel(left, right, t, slope) - log_gap.flat[i]
+        value = np.where(valid, value, np.nan)
+        return (value if logarithmic else np.exp(value))[()]

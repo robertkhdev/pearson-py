@@ -7,7 +7,7 @@ title: "pearson-py: Pearson Distribution System"
 authors:
   - given-names: Robert
     family-names: Hammond
-version: "0.2.0b2"
+version: "0.2.0rc1"
 repository-code: "https://github.com/robertkhdev/pearson-py"
 license: MIT
 keywords:

@@ -1,12 +1,11 @@
 # Pearson Distribution System (`pearson_py`)
 
-A beta research implementation of Pearson continuous distributions, with a
-consistent SciPy frozen-distribution interface.
+Release candidate **0.2.0rc1** implements 13 Pearson distribution families
+with a SciPy frozen-distribution interface.
 
 ## Install from source
 
-For the [0.2.0b2 prerelease](https://github.com/robertkhdev/pearson-py/releases/tag/v0.2.0b2),
-start in the extracted source distribution.
+Start in the extracted `pearson_py-0.2.0rc1` source distribution.
 The [repository](https://github.com/robertkhdev/pearson-py) may be at a
 different revision.
 
@@ -18,8 +17,7 @@ python -m pip install .
 
 Requires Python >= 3.11, NumPy >= 1.26, and SciPy >= 1.15. CI targets Python
 3.11–3.13 with compatible minimum and current dependencies on Linux and macOS.
-The source repository is `robertkhdev/pearson-py`. A PyPI release has not been
-established; install this release from source.
+Use the matching source archive or wheel for this candidate.
 
 ## Quick start
 
@@ -65,12 +63,12 @@ assert normal.moment(4) == 3.0
   the family, estimator-specific diagnostics and counts outside the fitted support.
   A moment fit can exclude observations even when it matches all four targets.
 
-This beta is intended for research with validation appropriate to the application.
+For research use, check the numerical accuracy over your application’s parameter range.
 The [numerical validation guide](docs/NUMERICAL_VALIDATION.md) gives the accuracy
 targets, reference formulas, and known limits for extreme parameters.
 The [methods and taxonomy](docs/RESEARCH_METHODS.md) explain the equations,
 family selection and support conventions. The
-[December 28 error tables](docs/ACCURACY_0.2.0b2_2026-12-28.md) report
+[December 30 error tables](docs/ACCURACY_0.2.0rc1_2026-12-30.md) report
 the errors measured on the 104-case grid for two dependency sets.
 The [installed-package procedure](docs/NUMERICAL_VALIDATION.md#reproducing-an-installed-build)
 repeats both the numerical grid and the matched estimation study.
@@ -81,8 +79,8 @@ The [citation file](CITATION.cff) gives the project credit and repository.
 Include the archive SHA-256 or exact revision alongside the version.
 
 > Robert Hammond. *pearson-py: Pearson Distribution System*.
-> [Version 0.2.0b2](https://github.com/robertkhdev/pearson-py/releases/tag/v0.2.0b2)
-> (software prerelease).
+> Version 0.2.0rc1 (software release candidate).
+> [Source repository](https://github.com/robertkhdev/pearson-py).
 
 Append the identifier of the build you used. For an analysis, also record
 Python, NumPy and SciPy versions, the family and parameterization, moment

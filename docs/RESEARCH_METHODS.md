@@ -241,7 +241,7 @@ moments does not ensure that every observation has positive density.
 The [bootstrap example](TUTORIALS.md#bootstrap-family-selection) illustrates
 sensitivity of family selection to resampling.
 
-Use the [error tables](ACCURACY_0.2.0b2_2026-12-28.md) to identify relevant
+Use the [error tables](ACCURACY_0.2.0rc1_2026-12-30.md) to identify relevant
 tested cases. Report additional checks for your parameters and tail levels.
 Save the [software citation and build identity](../README.md#citing-the-software)
 with the analysis.

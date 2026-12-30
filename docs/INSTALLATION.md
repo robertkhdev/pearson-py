@@ -2,7 +2,7 @@
 
 ## Source installation
 
-For this prerelease, start in the extracted 0.2.0b2 source directory.
+Start in the extracted `pearson_py-0.2.0rc1` source directory.
 The [repository](https://github.com/robertkhdev/pearson-py) can contain a
 different revision. Record the archive digest or exact commit used.
 The [reproduction procedure](NUMERICAL_VALIDATION.md#reproducing-an-installed-build)
